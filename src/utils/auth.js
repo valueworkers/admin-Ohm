@@ -344,13 +344,13 @@ export const loginWithPasswordApi = async (username, password, tenantSlug = '') 
 
 /**
  * Step 1 — request OTP for login.
- * POST /api/auth/otp/  { username, purpose: "login" }
+ * POST /api/auth/request-otp/  { username, purpose: "login" }
  * Optional X-Tenant header when Workspace Name is provided.
  */
 export const sendLoginOtpApi = async (username, tenantSlug = '') => {
   try {
     const { data } = await api.post(
-      'api/auth/otp/',
+      'api/auth/request-otp/',
       {
         username: String(username || '').trim(),
         purpose: 'login',
@@ -536,7 +536,7 @@ export const loginWithDummyOtp = (emailOrPhone, otp) => {
 
 /**
  * Forgot password step 1 — request OTP.
- * POST /api/auth/otp/  { username, purpose: "password_reset" }
+ * POST /api/auth/request-otp/  { username, purpose: "password_reset" }
  */
 export const sendPasswordResetOtpApi = async (username) => {
   const user = String(username || '').trim()
@@ -544,7 +544,7 @@ export const sendPasswordResetOtpApi = async (username) => {
     return { ok: false, error: 'Email or phone is required.' }
   }
   try {
-    const { data } = await api.post('api/auth/otp/', {
+    const { data } = await api.post('api/auth/request-otp/', {
       username: user,
       purpose: 'password_reset',
     })

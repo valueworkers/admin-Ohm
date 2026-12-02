@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { FiChevronDown, FiLoader, FiPlus, FiTrash2 } from 'react-icons/fi'
 import { checkSlugAvailability } from '../api/onboarding'
+import { fetchPlans } from '../api/plans'
 import { compressLogo } from '../utils/image'
 import { apiErrorMessage } from '../utils/errors'
 import Modal from './ui/Modal'
@@ -60,7 +61,7 @@ export const EMPTY_ONBOARD = {
   tertiaryEmail: '',
   tertiaryPhone: '',
   gst: '',
-  opsAdminEmail: '',
+  opsAdminEmails: [''],
   wantsCoOwners: 'no',
   coOwnerEmails: [''],
   branches: [emptyBranch()],
@@ -129,6 +130,8 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
   const [logoBusy, setLogoBusy] = useState(false)
   const [logoPreview, setLogoPreview] = useState('')
   const [showExtraContacts, setShowExtraContacts] = useState(false)
+  const [plans, setPlans] = useState([])
+  const [plansLoading, setPlansLoading] = useState(false)
   const [slugStatus, setSlugStatus] = useState({
     checking: false,
     available: null,
@@ -152,6 +155,31 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
     setShowExtraContacts(false)
     setSlugStatus({ checking: false, available: null, reason: '', checkedSlug: '' })
   }
+
+  useEffect(() => {
+    if (!open) return undefined
+    let cancelled = false
+    setPlansLoading(true)
+    fetchPlans()
+      .then((list) => {
+        if (cancelled) return
+        setPlans(list)
+        setForm((f) => {
+          if (f.requestedPlan != null) return f
+          const first = list[0]?.id
+          return first != null ? { ...f, requestedPlan: first } : f
+        })
+      })
+      .catch(() => {
+        if (!cancelled) setPlans([])
+      })
+      .finally(() => {
+        if (!cancelled) setPlansLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
 
   const handleClose = () => {
     if (saving || logoBusy) return
@@ -234,6 +262,28 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
     }))
   }
 
+  const updateOpsAdmin = (index, value) => {
+    setForm((f) => ({
+      ...f,
+      opsAdminEmails: f.opsAdminEmails.map((e, i) => (i === index ? value : e)),
+    }))
+  }
+
+  const addOpsAdmin = () => {
+    setForm((f) => {
+      if (f.opsAdminEmails.length >= 5) return f
+      return { ...f, opsAdminEmails: [...f.opsAdminEmails, ''] }
+    })
+  }
+
+  const removeOpsAdmin = (index) => {
+    setForm((f) => ({
+      ...f,
+      opsAdminEmails:
+        f.opsAdminEmails.length <= 1 ? f.opsAdminEmails : f.opsAdminEmails.filter((_, i) => i !== index),
+    }))
+  }
+
   const updateCoOwner = (index, value) => {
     setForm((f) => ({
       ...f,
@@ -295,8 +345,9 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
       return 'Tertiary phone must be 10 digits (or leave blank).'
     }
 
-    const opsAdmin = String(form.opsAdminEmail || '').trim()
-    if (opsAdmin && !EMAIL_RE.test(opsAdmin)) return 'Enter a valid ops admin email.'
+    const opsEmails = form.opsAdminEmails.map((e) => String(e || '').trim()).filter(Boolean)
+    if (opsEmails.length > 5) return 'Maximum 5 ops admin emails.'
+    if (opsEmails.some((e) => !EMAIL_RE.test(e))) return 'Ops admin emails must be valid.'
 
     const gst = String(form.gst || '').trim().toUpperCase()
     if (gst && !GSTIN_RE.test(gst)) return 'Enter a valid GSTIN (or leave blank).'
@@ -313,6 +364,10 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
     }
     if (form.branches.some((b) => String(b.pincode || '').trim() && !PINCODE_RE.test(String(b.pincode).trim()))) {
       return 'Pincode must be 6 digits.'
+    }
+
+    if (form.requestedPlan == null || form.requestedPlan === '') {
+      return 'Select a subscription plan.'
     }
 
     if (form.needWebsite !== 'yes' && String(form.slug || '').trim()) {
@@ -352,7 +407,7 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
     return ''
   }
 
-  const buildFormData = () => {
+  const buildPayload = () => {
     const gst = String(form.gst || '').trim().toUpperCase()
     const slug = derivedSlug
     const branches = form.branches.filter(isBranchComplete).map((b) => ({
@@ -364,58 +419,84 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
       pincode: String(b.pincode || '').trim(),
     }))
 
+    const opsAdminEmails = form.opsAdminEmails
+      .map((e) => String(e || '').trim())
+      .filter(Boolean)
+      .slice(0, 5)
     const coOwnerEmails =
       form.wantsCoOwners === 'yes'
         ? form.coOwnerEmails.map((e) => String(e || '').trim()).filter(Boolean).slice(0, 3)
-        : null
+        : []
 
-    const fd = new FormData()
-    fd.append('organization_name', String(form.tenantName || '').trim())
-    fd.append('email', String(form.email || '').trim())
-    fd.append('contact_phone', String(form.phone || '').trim())
-    fd.append('secondary_contact_email', String(form.secondaryEmail || '').trim())
-    fd.append('secondary_contact_phone', String(form.secondaryPhone || '').trim())
-    fd.append('tertiary_contact_email', String(form.tertiaryEmail || '').trim())
-    fd.append('tertiary_contact_phone', String(form.tertiaryPhone || '').trim())
-    fd.append('gst_number', gst)
-    fd.append('branches', JSON.stringify(branches))
-    fd.append('ops_admin_email', String(form.opsAdminEmail || '').trim())
-    // JSON array string, e.g. ["test@test.com"] — empty → null
-    fd.append(
-      'co_owner_emails',
-      coOwnerEmails?.length ? JSON.stringify(coOwnerEmails) : 'null',
-    )
     const wantsCustom = form.needWebsite === 'yes'
     const existingWebsite = String(form.existingWebsite || '').trim()
     const customDomain = wantsCustom ? String(form.domain || '').trim() : ''
-    // Custom site: still send a derived slug for tenant schema; UI does not collect it.
-    fd.append('slug', wantsCustom ? slugFromOrgName(form.tenantName) || slug : slug)
-    fd.append('existing_website', existingWebsite)
-    fd.append('domain', customDomain || existingWebsite)
-    fd.append('custom_domain', customDomain)
-    fd.append('needs_website', wantsCustom ? 'true' : 'false')
-    fd.append('wants_custom_website', wantsCustom ? 'true' : 'false')
-    fd.append('needs_erp', form.needErp === 'yes' ? 'true' : 'false')
-    fd.append('current_erp', String(form.currentErp || '').trim())
     const ownGateway = form.hasOwnPaymentGateway === 'yes'
     const existingPay = ownGateway ? form.existingPaymentProviders || [] : []
     const providedPay = ownGateway ? [] : form.providedPaymentProviders || []
     const hasRazorpay = existingPay.includes('razorpay')
-    const hasCashfree = existingPay.includes('cashfree')
-    fd.append('has_own_payment_gateway', ownGateway ? 'true' : 'false')
-    fd.append('existing_payment_providers', JSON.stringify(existingPay))
-    fd.append('needs_payment_gateway', ownGateway ? 'false' : 'true')
-    fd.append('provided_payment_providers', JSON.stringify(providedPay))
-    fd.append('connect_razorpay', hasRazorpay ? 'true' : 'false')
-    fd.append('razorpay_account_id', hasRazorpay ? String(form.razorpayAccountId || '').trim() : '')
-    fd.append('razorpay_key_id', hasRazorpay ? String(form.razorpayKeyId || '').trim() : '')
-    fd.append('cashfree_app_id', hasCashfree ? String(form.cashfreeAppId || '').trim() : '')
-    fd.append(
-      'cashfree_secret_key',
-      hasCashfree ? String(form.cashfreeSecretKey || '').trim() : '',
-    )
-    fd.append('requested_plan', form.requestedPlan != null ? String(form.requestedPlan) : '')
-    if (form.tenantLogo) fd.append('logo', form.tenantLogo)
+    const hasCashfree =
+      existingPay.includes('cashfree') || providedPay.includes('cashfree')
+    const planId = Number(form.requestedPlan)
+    const erpName = String(form.currentErp || '').trim()
+    const resolvedErpName = erpName === 'Others' ? '' : erpName
+
+    const payload = {
+      organization_name: String(form.tenantName || '').trim(),
+      contact_emails: {
+        primary: String(form.email || '').trim(),
+        secondary: String(form.secondaryEmail || '').trim(),
+        tertiary: String(form.tertiaryEmail || '').trim(),
+      },
+      contact_phones: {
+        primary: String(form.phone || '').trim(),
+        secondary: String(form.secondaryPhone || '').trim(),
+        tertiary: String(form.tertiaryPhone || '').trim(),
+      },
+      gst_number: gst,
+      branches,
+      ops_admin_emails: opsAdminEmails,
+      co_owner_emails: coOwnerEmails,
+      slug: wantsCustom ? slugFromOrgName(form.tenantName) || slug : slug,
+      custom_domain: customDomain,
+      wants_custom_website: wantsCustom,
+      existing_website: existingWebsite,
+      erp_name: resolvedErpName,
+      requested_plan: Number.isFinite(planId) ? planId : form.requestedPlan,
+      existing_payment_providers: existingPay,
+      provided_payment_providers: providedPay,
+      razorpay_account_id: hasRazorpay ? String(form.razorpayAccountId || '').trim() : '',
+      razorpay_key_id: hasRazorpay ? String(form.razorpayKeyId || '').trim() : '',
+      cashfree_app_id: hasCashfree ? String(form.cashfreeAppId || '').trim() : '',
+    }
+
+    if (existingPay.includes('cashfree') && String(form.cashfreeSecretKey || '').trim()) {
+      payload.cashfree_secret_key = String(form.cashfreeSecretKey || '').trim()
+    }
+
+    return payload
+  }
+
+  const toCreateBody = (payload) => {
+    if (!form.tenantLogo) return payload
+    const fd = new FormData()
+    for (const [key, value] of Object.entries(payload)) {
+      if (value === undefined) continue
+      if (value === null) {
+        fd.append(key, '')
+        continue
+      }
+      if (typeof value === 'object') {
+        fd.append(key, JSON.stringify(value))
+        continue
+      }
+      if (typeof value === 'boolean') {
+        fd.append(key, value ? 'true' : 'false')
+        continue
+      }
+      fd.append(key, String(value))
+    }
+    fd.append('logo', form.tenantLogo)
     return fd
   }
 
@@ -428,9 +509,9 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
     }
     setError('')
     try {
-      const formData = buildFormData()
-      await onSubmit?.(formData, {
-        organization_name: String(form.tenantName || '').trim(),
+      const payload = buildPayload()
+      await onSubmit?.(toCreateBody(payload), {
+        organization_name: payload.organization_name,
       })
       reset()
     } catch (err) {
@@ -491,6 +572,31 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
                 </button>
               </div>
             ) : null}
+          </label>
+
+          <label className="block sm:col-span-2">
+            <span className={labelClass}>
+              Subscription plan <span className="text-rose-600">*</span>
+            </span>
+            <select
+              className={fieldClass}
+              value={form.requestedPlan ?? ''}
+              onChange={(e) => {
+                const v = e.target.value
+                set('requestedPlan', v === '' ? null : Number(v) || v)
+              }}
+              disabled={saving || plansLoading}
+              required
+            >
+              <option value="">
+                {plansLoading ? 'Loading plans…' : 'Select a plan'}
+              </option>
+              {plans.map((plan) => (
+                <option key={plan.id} value={plan.id}>
+                  {plan.name || plan.code || `Plan ${plan.id}`}
+                </option>
+              ))}
+            </select>
           </label>
 
           <label className="block">
@@ -597,17 +703,38 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
             </>
           ) : null}
 
-          <label className="block">
-            <span className={labelClass}>Ops admin email (optional)</span>
-            <input
-              type="email"
-              className={fieldClass}
-              value={form.opsAdminEmail}
-              onChange={(e) => set('opsAdminEmail', e.target.value)}
-              disabled={saving}
-              placeholder="ops@example.com"
-            />
-          </label>
+          <div className="space-y-2 sm:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className={labelClass}>Ops admin emails (optional)</p>
+              {form.opsAdminEmails.length < 5 ? (
+                <button type="button" className={btnGhost} disabled={saving} onClick={addOpsAdmin}>
+                  <FiPlus className="h-4 w-4" />
+                  Add ops email
+                </button>
+              ) : null}
+            </div>
+            {form.opsAdminEmails.map((email, index) => (
+              <div key={`ops-${index}`} className="flex gap-2">
+                <input
+                  type="email"
+                  className={fieldClass}
+                  value={email}
+                  onChange={(e) => updateOpsAdmin(index, e.target.value)}
+                  disabled={saving}
+                  placeholder={`ops${index + 1}@example.com`}
+                />
+                <button
+                  type="button"
+                  className={btnGhost}
+                  disabled={saving || form.opsAdminEmails.length <= 1}
+                  onClick={() => removeOpsAdmin(index)}
+                  aria-label="Remove ops admin email"
+                >
+                  <FiTrash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+          </div>
 
           <label className="block">
             <span className={labelClass}>GSTIN (optional)</span>
@@ -832,7 +959,7 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
                   value={form.slug}
                   onChange={(e) => set('slug', normalizeSlug(e.target.value))}
                   disabled={saving}
-                  placeholder="vaishnavi-medicare"
+                  placeholder="subdomain"
                 />
                 <p className="mt-1 text-xs text-slate-500">
                   Slug used:{' '}
@@ -862,7 +989,7 @@ const OnboardTenantModal = ({ open, onClose, onSubmit, saving }) => {
             )}
 
             <div>
-              <p className={labelClass}>Do you need ERP?</p>
+              <p className={labelClass}>Want us to set up an ERP for your business?</p>
               <YesNo
                 name="needErp"
                 value={form.needErp}

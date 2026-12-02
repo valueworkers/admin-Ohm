@@ -1,18 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   FiArrowLeft,
+  FiDownload,
+  FiEdit2,
+  FiExternalLink,
   FiFileText,
   FiFolder,
   FiPlus,
+  FiRefreshCw,
   FiSearch,
   FiTrash2,
   FiUser,
+  FiX,
+  FiZoomIn,
 } from 'react-icons/fi'
 import { fetchPatients, patientFullName } from '../api/patients'
 import {
   createPatientDocument,
   deletePatientDocument,
   fetchPatientDocuments,
+  updatePatientDocument,
 } from '../api/patientDocuments'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import Modal from '../components/ui/Modal'
@@ -33,18 +40,26 @@ import {
 } from '../utils/ui'
 
 const EMPTY = { patient: '', name: '', document_type: '', files: [] }
+const DOCS_PAGE_SIZE = 8
 
 const shortDate = (v) => {
   if (!v) return '—'
   const d = new Date(v)
   return Number.isNaN(d.getTime())
     ? String(v).slice(0, 10)
-    : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    : d.toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+      })
 }
 
 const fileLabel = (files) => {
   if (!files?.length) return ''
-  if (files.length === 1) return files[0].name || '1 file'
+  if (files.length === 1) return files[0].name || files[0].filename || '1 file'
   return `${files.length} files selected`
 }
 
@@ -52,7 +67,46 @@ const patientLabel = (p) => patientFullName(p) || p?.name || (p?.id ? `Patient #
 
 const patientIdLabel = (p) => {
   const id = p?.patient_id || p?.id
-  return id ? `ID ${id}` : '—'
+  return id ? `ID: ${id}` : '—'
+}
+
+const fileUrl = (file) =>
+  String(file?.url || file?.file || file?.image || file?.file_url || file?.download_url || '').trim()
+
+const fileNameOf = (file) =>
+  String(file?.name || file?.filename || file?.original_name || 'File').trim() || 'File'
+
+const isImageFile = (file) => {
+  const mime = String(file?.content_type || file?.mime_type || file?.type || '').toLowerCase()
+  if (mime.startsWith('image/')) return true
+  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(fileUrl(file) || fileNameOf(file))
+}
+
+const formatLabel = (files = []) => {
+  if (!files.length) return 'File'
+  if (files.every(isImageFile)) return files.length > 1 ? 'Images' : 'Image'
+  const name = fileNameOf(files[0]).toLowerCase()
+  if (name.endsWith('.pdf') || String(files[0]?.content_type || '').includes('pdf')) return 'PDF'
+  return files.length > 1 ? `${files.length} files` : 'File'
+}
+
+const primaryFile = (doc) => (Array.isArray(doc?.files) && doc.files[0] ? doc.files[0] : null)
+
+const openUrl = (url) => {
+  if (!url) return
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+const downloadUrl = (url, name = 'document') => {
+  if (!url) return
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.target = '_blank'
+  a.rel = 'noopener noreferrer'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
 }
 
 const DocumentManagerPage = () => {
@@ -78,10 +132,13 @@ const DocumentManagerPage = () => {
 
   const [status, setStatus] = useState({ type: '', message: '' })
   const [modalOpen, setModalOpen] = useState(false)
+  const [editingDoc, setEditingDoc] = useState(null)
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  const [docsPage, setDocsPage] = useState(1)
+  const [preview, setPreview] = useState(null)
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }))
 
@@ -136,8 +193,10 @@ const DocumentManagerPage = () => {
   useEffect(() => {
     if (!activePatient?.id) {
       setDocs([])
+      setDocsPage(1)
       return
     }
+    setDocsPage(1)
     loadFolderDocs(activePatient.id)
   }, [activePatient?.id, loadFolderDocs])
 
@@ -181,8 +240,27 @@ const DocumentManagerPage = () => {
   }
 
   const openCreate = (patientId) => {
+    setEditingDoc(null)
     setForm({ ...EMPTY, patient: String(patientId || activePatient?.id || '') })
     setModalOpen(true)
+  }
+
+  const openEdit = (doc) => {
+    setEditingDoc(doc)
+    setForm({
+      patient: String(doc.patient || activePatient?.id || ''),
+      name: String(doc.name || doc.title || ''),
+      document_type: String(doc.document_type || doc.remarks || ''),
+      files: [],
+    })
+    setModalOpen(true)
+  }
+
+  const closeDocModal = () => {
+    if (saving) return
+    setModalOpen(false)
+    setEditingDoc(null)
+    setForm(EMPTY)
   }
 
   const handleSave = async (e) => {
@@ -200,15 +278,20 @@ const DocumentManagerPage = () => {
       setStatus({ type: 'error', message: 'Document type is required.' })
       return
     }
-    if (!form.files?.length) {
+    if (!editingDoc && !form.files?.length) {
       setStatus({ type: 'error', message: 'Upload at least one file.' })
       return
     }
     setSaving(true)
     try {
-      await createPatientDocument(tenantSlug, form)
-      setStatus({ type: 'success', message: 'Document uploaded.' })
-      setModalOpen(false)
+      if (editingDoc?.id) {
+        await updatePatientDocument(tenantSlug, editingDoc.id, form)
+        setStatus({ type: 'success', message: 'Document updated.' })
+      } else {
+        await createPatientDocument(tenantSlug, form)
+        setStatus({ type: 'success', message: 'Document uploaded.' })
+      }
+      closeDocModal()
       if (activePatient?.id) await loadFolderDocs(activePatient.id)
       if (titleSearch.trim()) {
         const { results } = await fetchPatientDocuments(tenantSlug, {
@@ -265,54 +348,71 @@ const DocumentManagerPage = () => {
     return `${n} folder${n === 1 ? '' : 's'}`
   }, [patients.length])
 
+  const docsTotalPages = Math.max(1, Math.ceil(docs.length / DOCS_PAGE_SIZE) || 1)
+  const pagedDocs = useMemo(() => {
+    const start = (docsPage - 1) * DOCS_PAGE_SIZE
+    return docs.slice(start, start + DOCS_PAGE_SIZE)
+  }, [docs, docsPage])
+
+  useEffect(() => {
+    if (docsPage > docsTotalPages) setDocsPage(docsTotalPages)
+  }, [docsPage, docsTotalPages])
+
   const showingTitleResults = Boolean(titleSearch.trim()) && !activePatient
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        eyebrow={access.tenant?.name || 'Organization'}
-        title={
-          <span className="inline-flex items-center gap-2">
-            <FiFolder className="h-6 w-6 text-brand-500" aria-hidden />
-            {activePatient ? patientLabel(activePatient) : 'Patient folders'}
-          </span>
-        }
-        description={
-          activePatient
-            ? `Documents for ${patientIdLabel(activePatient)} · upload, view, and manage files in this folder.`
-            : 'Open a folder to upload, view, and manage documents for that patient.'
-        }
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {activePatient ? (
-              <button type="button" className={btnSecondary} onClick={closeFolder}>
-                <FiArrowLeft className="h-4 w-4" aria-hidden />
-                All folders
-              </button>
-            ) : (
+      {activePatient ? (
+        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+              <FiFolder className="h-6 w-6" aria-hidden />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-brand-600">
+                Patient folder
+              </p>
+              <h1 className="text-xl font-bold text-ink sm:text-2xl">
+                {patientLabel(activePatient)} ({patientIdLabel(activePatient)})
+              </h1>
+              <p className="mt-1 text-sm text-stone-600">
+                Upload, view, download, and manage documents in this folder.
+              </p>
+            </div>
+            <button
+              type="button"
+              className={btnSecondary}
+              onClick={closeFolder}
+              aria-label="Close folder"
+            >
+              <FiX className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <PageHeader
+          eyebrow={access.tenant?.name || 'Organization'}
+          title={
+            <span className="inline-flex items-center gap-2">
+              <FiFolder className="h-6 w-6 text-brand-500" aria-hidden />
+              Patient folders
+            </span>
+          }
+          description="Open a folder to upload, view, and manage documents for that patient."
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-semibold text-stone-600">
                 {folderCountLabel}
               </span>
-            )}
-            {canWrite && activePatient ? (
-              <button
-                type="button"
-                className={btnPrimary}
-                onClick={() => openCreate(activePatient.id)}
-                disabled={!tenantSlug}
-              >
-                <FiPlus className="h-4 w-4" aria-hidden />
-                Upload document
-              </button>
-            ) : null}
-            {!canWrite ? (
-              <span className="rounded-lg bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-600">
-                Read only
-              </span>
-            ) : null}
-          </div>
-        }
-      />
+              {!canWrite ? (
+                <span className="rounded-lg bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-600">
+                  Read only
+                </span>
+              ) : null}
+            </div>
+          }
+        />
+      )}
 
       {tenantSlug ? (
         <StatusBanner type="info" message={`X-Tenant: ${tenantSlug}`} />
@@ -388,73 +488,196 @@ const DocumentManagerPage = () => {
       {!tenantSlug ? (
         <EmptyState title="No tenant selected" hint="Folders load once a tenant is selected." />
       ) : activePatient ? (
-        <div className={tableWrapClass}>
-          {docsLoading ? (
-            <LoadingState label="Loading documents…" />
-          ) : docsError ? (
-            <ErrorState bare message={docsError} onRetry={() => loadFolderDocs(activePatient.id)} />
-          ) : docs.length === 0 ? (
-            <EmptyState
-              bare
-              title="No documents in this folder"
-              hint={canWrite ? 'Upload the first document for this patient.' : 'Nothing on file.'}
-              actionLabel={canWrite ? 'Upload document' : undefined}
-              onAction={canWrite ? () => openCreate(activePatient.id) : undefined}
-            />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-sm">
-                <thead className={tableHeadClass}>
-                  <tr>
-                    <th className="px-4 py-3">Name</th>
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Files</th>
-                    <th className="px-4 py-3">Updated</th>
-                    {canWrite ? <th className="px-4 py-3 text-right">Actions</th> : null}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100">
-                  {docs.map((row) => (
-                    <tr key={row.id} className="hover:bg-stone-50">
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center gap-2 font-semibold text-stone-900">
-                          <FiFileText className="h-3.5 w-3.5 text-stone-400" aria-hidden />
-                          {row.name || row.title || '—'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-stone-600">
-                        <span className="line-clamp-2 max-w-[240px]">
-                          {row.document_type || row.remarks || '—'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-stone-600">
-                        {row.file_count
-                          ? `${row.file_count} file${row.file_count === 1 ? '' : 's'}`
-                          : '—'}
-                      </td>
-                      <td className="px-4 py-3 text-stone-600">
-                        {shortDate(row.updated_at || row.created_at)}
-                      </td>
-                      {canWrite ? (
-                        <td className="px-4 py-3">
-                          <div className="flex justify-end gap-1">
-                            <button
-                              type="button"
-                              className={`${btnGhost} text-rose-600 hover:bg-rose-50`}
-                              onClick={() => setDeleteTarget(row)}
-                              aria-label={`Delete ${row.name || row.title || 'document'}`}
-                            >
-                              <FiTrash2 className="h-3.5 w-3.5" aria-hidden />
-                            </button>
-                          </div>
-                        </td>
-                      ) : null}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-ink">Patient documents</h2>
+              <p className="text-sm text-stone-600">
+                Documents for {patientLabel(activePatient)} ({patientIdLabel(activePatient)}) ·{' '}
+                {docs.length}
+              </p>
             </div>
-          )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={btnSecondary}
+                onClick={() => loadFolderDocs(activePatient.id)}
+                disabled={docsLoading}
+              >
+                <FiRefreshCw
+                  className={`h-4 w-4 ${docsLoading ? 'animate-spin' : ''}`}
+                  aria-hidden
+                />
+                Refresh
+              </button>
+              {canWrite ? (
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  onClick={() => openCreate(activePatient.id)}
+                  disabled={!tenantSlug}
+                >
+                  <FiPlus className="h-4 w-4" aria-hidden />
+                  Upload document
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-stone-200 bg-white shadow-sm">
+            {docsLoading ? (
+              <LoadingState label="Loading documents…" />
+            ) : docsError ? (
+              <ErrorState
+                bare
+                message={docsError}
+                onRetry={() => loadFolderDocs(activePatient.id)}
+              />
+            ) : docs.length === 0 ? (
+              <EmptyState
+                bare
+                title="No documents in this folder"
+                hint={canWrite ? 'Upload the first document for this patient.' : 'Nothing on file.'}
+                actionLabel={canWrite ? 'Upload document' : undefined}
+                onAction={canWrite ? () => openCreate(activePatient.id) : undefined}
+              />
+            ) : (
+              <>
+                <ul className="divide-y divide-stone-100">
+                  {pagedDocs.map((row) => {
+                    const file = primaryFile(row)
+                    const url = fileUrl(file)
+                    const image = file && isImageFile(file)
+                    const title = row.document_type || row.name || row.title || 'Document'
+                    const idLine =
+                      row.name && row.document_type && row.name !== row.document_type
+                        ? `ID Number: ${row.name}`
+                        : row.id
+                          ? `ID Number: ${row.id}`
+                          : null
+                    return (
+                      <li key={row.id} className="p-4 sm:p-5">
+                        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-base font-semibold text-ink">{title}</p>
+                            {idLine ? (
+                              <p className="mt-1 text-sm text-stone-600">{idLine}</p>
+                            ) : null}
+                            <p className="mt-1 text-sm text-stone-500">
+                              {shortDate(row.updated_at || row.created_at)} · {formatLabel(row.files)}
+                            </p>
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                              {url && image ? (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 text-sm font-medium text-accent-blue hover:underline"
+                                  onClick={() => setPreview({ url, title, name: fileNameOf(file) })}
+                                >
+                                  <FiZoomIn className="h-3.5 w-3.5" aria-hidden />
+                                  View large
+                                </button>
+                              ) : null}
+                              {url ? (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 text-sm font-medium text-accent-blue hover:underline"
+                                  onClick={() => downloadUrl(url, fileNameOf(file))}
+                                >
+                                  <FiDownload className="h-3.5 w-3.5" aria-hidden />
+                                  Download
+                                </button>
+                              ) : null}
+                              {url ? (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 text-sm font-medium text-accent-blue hover:underline"
+                                  onClick={() => openUrl(url)}
+                                >
+                                  <FiExternalLink className="h-3.5 w-3.5" aria-hidden />
+                                  Open file
+                                </button>
+                              ) : null}
+                              {canWrite ? (
+                                <button
+                                  type="button"
+                                  className={`${btnGhost} text-brand-700 hover:bg-brand-50`}
+                                  onClick={() => openEdit(row)}
+                                >
+                                  <FiEdit2 className="h-3.5 w-3.5" aria-hidden />
+                                  Edit
+                                </button>
+                              ) : null}
+                              {canWrite ? (
+                                <button
+                                  type="button"
+                                  className={`${btnGhost} text-rose-600 hover:bg-rose-50`}
+                                  onClick={() => setDeleteTarget(row)}
+                                >
+                                  <FiTrash2 className="h-3.5 w-3.5" aria-hidden />
+                                  Remove
+                                </button>
+                              ) : null}
+                              {!url && !canWrite ? (
+                                <span className="text-xs text-stone-400">No file URL</span>
+                              ) : null}
+                            </div>
+                          </div>
+                          <div className="h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-50 sm:h-24 sm:w-24">
+                            {url && image ? (
+                              <button
+                                type="button"
+                                className="h-full w-full"
+                                onClick={() => setPreview({ url, title, name: fileNameOf(file) })}
+                                aria-label={`Preview ${title}`}
+                              >
+                                <img
+                                  src={url}
+                                  alt=""
+                                  className="h-full w-full object-cover"
+                                />
+                              </button>
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-stone-300">
+                                <FiFileText className="h-8 w-8" aria-hidden />
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 px-4 py-3">
+                  <p className="text-sm text-stone-600">
+                    Page {docsPage} of {docsTotalPages} ({docs.length} total)
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className={btnSecondary}
+                      disabled={docsPage <= 1}
+                      onClick={() => setDocsPage((p) => Math.max(1, p - 1))}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      className={btnSecondary}
+                      disabled={docsPage >= docsTotalPages}
+                      onClick={() => setDocsPage((p) => Math.min(docsTotalPages, p + 1))}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          <button type="button" className={btnGhost} onClick={closeFolder}>
+            <FiArrowLeft className="h-4 w-4" aria-hidden />
+            All folders
+          </button>
         </div>
       ) : showingTitleResults ? (
         <div className="space-y-3">
@@ -561,16 +784,16 @@ const DocumentManagerPage = () => {
 
       <Modal
         open={modalOpen}
-        title="Upload document"
-        onClose={() => setModalOpen(false)}
+        title={editingDoc ? 'Edit document' : 'Upload document'}
+        onClose={closeDocModal}
         wide
         footer={
           <div className="flex justify-end gap-2">
-            <button type="button" className={btnSecondary} onClick={() => setModalOpen(false)}>
+            <button type="button" className={btnSecondary} onClick={closeDocModal} disabled={saving}>
               Cancel
             </button>
             <button type="submit" form="document-form" className={btnPrimary} disabled={saving}>
-              {saving ? 'Saving…' : 'Upload document'}
+              {saving ? 'Saving…' : editingDoc ? 'Save changes' : 'Upload document'}
             </button>
           </div>
         }
@@ -596,12 +819,12 @@ const DocumentManagerPage = () => {
           </div>
           <div>
             <label className={labelClass} htmlFor="doc-name">
-              Name <span className="text-rose-600">*</span>
+              Name / ID number <span className="text-rose-600">*</span>
             </label>
             <input
               id="doc-name"
               className={fieldClass}
-              placeholder="e.g. Post-Op Knee X-Ray Report"
+              placeholder="e.g. 12123456 or report title"
               value={form.name}
               onChange={(e) => set('name', e.target.value)}
               required
@@ -614,7 +837,7 @@ const DocumentManagerPage = () => {
             <input
               id="doc-type"
               className={fieldClass}
-              placeholder="e.g. Radiology"
+              placeholder="e.g. Other, Radiology"
               value={form.document_type}
               onChange={(e) => set('document_type', e.target.value)}
               required
@@ -622,7 +845,7 @@ const DocumentManagerPage = () => {
           </div>
           <div>
             <label className={labelClass} htmlFor="doc-files">
-              Files <span className="text-rose-600">*</span>
+              Files {editingDoc ? null : <span className="text-rose-600">*</span>}
             </label>
             <input
               id="doc-files"
@@ -630,13 +853,46 @@ const DocumentManagerPage = () => {
               multiple
               className={`${fieldClass} file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-stone-700`}
               onChange={(e) => set('files', Array.from(e.target.files || []))}
-              required
+              required={!editingDoc}
             />
             <p className="mt-1 text-xs text-stone-500">
-              {fileLabel(form.files) || 'Upload one or more files (multipart form-data).'}
+              {fileLabel(form.files) ||
+                (editingDoc
+                  ? 'Leave empty to keep existing files, or choose new files to replace/add.'
+                  : 'Upload one or more files (multipart form-data).')}
             </p>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(preview)}
+        title={preview?.title || 'Preview'}
+        onClose={() => setPreview(null)}
+        wide
+        footer={
+          <div className="flex justify-end gap-2">
+            {preview?.url ? (
+              <button
+                type="button"
+                className={btnSecondary}
+                onClick={() => downloadUrl(preview.url, preview.name)}
+              >
+                <FiDownload className="h-4 w-4" aria-hidden />
+                Download
+              </button>
+            ) : null}
+            <button type="button" className={btnPrimary} onClick={() => setPreview(null)}>
+              Close
+            </button>
+          </div>
+        }
+      >
+        {preview?.url ? (
+          <div className="overflow-hidden rounded-xl border border-stone-200 bg-stone-50">
+            <img src={preview.url} alt={preview.title || ''} className="mx-auto max-h-[70vh] w-auto object-contain" />
+          </div>
+        ) : null}
       </Modal>
 
       <ConfirmDialog

@@ -346,7 +346,7 @@ const InvoiceDocumentPreview = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-start justify-between gap-3 border-t border-stone-100 pt-3 text-[10px]">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-t border-stone-100 pt-3 text-[10px]">
           <div className="min-w-0 flex-1 space-y-1 text-stone-500">
             <p className="font-semibold text-stone-700">Terms</p>
             <ol className="list-decimal space-y-0.5 pl-4">
@@ -357,7 +357,7 @@ const InvoiceDocumentPreview = ({
               )}
             </ol>
           </div>
-          <p className="shrink-0 pt-0.5 text-right text-stone-500">
+          <p className="shrink-0 pb-0.5 text-right text-stone-500">
             For {sellerName}
             <br />
             Authorized signatory

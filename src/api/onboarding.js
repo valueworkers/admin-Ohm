@@ -15,7 +15,7 @@ export const fetchOnboardingRequests = async () => {
   return asList(data)
 }
 
-/** POST /api/platform/onboarding/requests/ — multipart create from Tenants tab. */
+/** POST /api/platform/onboarding/requests/ — JSON (or multipart when logo is attached). */
 export const createOnboardingRequest = async (payload) => {
   const { data } = await api.post('api/platform/onboarding/requests/', payload)
   return data?.data || data

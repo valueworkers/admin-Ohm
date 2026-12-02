@@ -93,6 +93,19 @@ const textToEmails = (text) =>
     .map((e) => e.trim())
     .filter(Boolean)
 
+const asEmailList = (value) => {
+  if (Array.isArray(value)) {
+    return value.map((e) => String(e || '').trim()).filter(Boolean)
+  }
+  return textToEmails(value)
+}
+
+const opsEmailsFromRow = (row) => {
+  const fromList = asEmailList(row.ops_admin_emails)
+  if (fromList.length) return fromList
+  return asEmailList(row.ops_admin_email)
+}
+
 const truthyFlag = (value) => value === true || value === 'true' || value === 1 || value === '1'
 
 const formFromRow = (row) => ({
@@ -100,7 +113,7 @@ const formFromRow = (row) => ({
   email: row.email || row.applicant_email || '',
   contact_phone: row.contact_phone || '',
   gst_number: row.gst_number || '',
-  ops_admin_email: row.ops_admin_email || '',
+  ops_admin_emails: emailsToText(opsEmailsFromRow(row)),
   co_owner_emails: emailsToText(row.co_owner_emails),
   slug: row.slug || '',
   custom_domain: row.domain || row.custom_domain || '',
@@ -126,12 +139,15 @@ const normalizeBranches = (branches) =>
     .filter((b) => b.name || b.line1 || b.city || b.pincode)
 
 const buildEditPayload = (current, baseline) => {
+  const nextOps = textToEmails(current.ops_admin_emails)
+  const prevOps = textToEmails(baseline.ops_admin_emails)
   const next = {
     organization_name: String(current.organization_name || '').trim(),
     email: String(current.email || '').trim(),
     contact_phone: String(current.contact_phone || '').trim(),
     gst_number: String(current.gst_number || '').trim().toUpperCase(),
-    ops_admin_email: String(current.ops_admin_email || '').trim(),
+    ops_admin_emails: nextOps,
+    ops_admin_email: nextOps[0] || '',
     co_owner_emails: textToEmails(current.co_owner_emails),
     slug: String(current.slug || '').trim(),
     custom_domain: String(current.custom_domain || '').trim(),
@@ -145,7 +161,8 @@ const buildEditPayload = (current, baseline) => {
     email: String(baseline.email || '').trim(),
     contact_phone: String(baseline.contact_phone || '').trim(),
     gst_number: String(baseline.gst_number || '').trim().toUpperCase(),
-    ops_admin_email: String(baseline.ops_admin_email || '').trim(),
+    ops_admin_emails: prevOps,
+    ops_admin_email: prevOps[0] || '',
     co_owner_emails: textToEmails(baseline.co_owner_emails),
     slug: String(baseline.slug || '').trim(),
     custom_domain: String(baseline.custom_domain || '').trim(),
@@ -161,7 +178,6 @@ const buildEditPayload = (current, baseline) => {
     'email',
     'contact_phone',
     'gst_number',
-    'ops_admin_email',
     'slug',
     'custom_domain',
     'wants_custom_website',
@@ -169,6 +185,10 @@ const buildEditPayload = (current, baseline) => {
     'current_erp',
   ]) {
     if (next[key] !== prev[key]) payload[key] = next[key]
+  }
+  if (JSON.stringify(next.ops_admin_emails) !== JSON.stringify(prev.ops_admin_emails)) {
+    payload.ops_admin_emails = next.ops_admin_emails
+    payload.ops_admin_email = next.ops_admin_email
   }
   if (JSON.stringify(next.co_owner_emails) !== JSON.stringify(prev.co_owner_emails)) {
     payload.co_owner_emails = next.co_owner_emails
@@ -507,6 +527,7 @@ const Lobby = () => {
                 <tbody className="divide-y divide-stone-100">
                   {rows.map((row) => {
                     const branches = Array.isArray(row.branches) ? row.branches : []
+                    const opsAdmins = opsEmailsFromRow(row)
                     const coOwners = Array.isArray(row.co_owner_emails)
                       ? row.co_owner_emails.filter(Boolean)
                       : []
@@ -558,10 +579,14 @@ const Lobby = () => {
                           {row.email || row.applicant_email || '—'}
                         </td>
                         <td className="px-4 py-3 text-stone-600">
-                          {row.ops_admin_email ? (
-                            row.ops_admin_email
-                          ) : (
+                          {opsAdmins.length === 0 ? (
                             <span className="text-amber-800">Not set</span>
+                          ) : (
+                            <div className="space-y-0.5 text-xs">
+                              {opsAdmins.map((email) => (
+                                <div key={email}>{email}</div>
+                              ))}
+                            </div>
                           )}
                         </td>
                         <td className="px-4 py-3 text-stone-600">
@@ -741,18 +766,19 @@ const Lobby = () => {
                   disabled={saving}
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label htmlFor="edit-ops" className={labelClass}>
-                  Ops Admin email
+                  Ops Admin emails
                 </label>
-                <input
+                <textarea
                   id="edit-ops"
-                  type="email"
-                  className={fieldClass}
-                  value={editForm.ops_admin_email}
-                  onChange={(e) => setEditField('ops_admin_email', e.target.value)}
+                  className={`${fieldClass} min-h-[72px]`}
+                  value={editForm.ops_admin_emails}
+                  onChange={(e) => setEditField('ops_admin_emails', e.target.value)}
                   disabled={saving}
+                  placeholder="One email per line"
                 />
+                <p className="mt-1 text-xs text-stone-500">One email per line (max 5).</p>
               </div>
               <div>
                 <label htmlFor="edit-phone" className={labelClass}>

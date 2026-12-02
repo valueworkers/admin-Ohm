@@ -171,6 +171,8 @@ export const fetchPatients = async (
     isDeleted,
     gender,
     isProbono,
+    bloodGroup,
+    isRegistrationFeesPaid,
     ordering,
   } = {},
 ) => {
@@ -182,6 +184,13 @@ export const fetchPatients = async (
         ? 'false'
         : undefined)
 
+  const boolParam = (value) =>
+    value === true || value === 'true'
+      ? true
+      : value === false || value === 'false'
+        ? false
+        : undefined
+
   const { data } = await api.get('api/billing/patients/', {
     params: cleanParams({
       page,
@@ -189,19 +198,11 @@ export const fetchPatients = async (
       search,
       status: activeParam,
       is_active: activeParam,
-      is_deleted:
-        isDeleted === true || isDeleted === 'true'
-          ? true
-          : isDeleted === false || isDeleted === 'false'
-            ? false
-            : undefined,
+      is_deleted: boolParam(isDeleted),
       gender: gender ? String(gender).toLowerCase() : undefined,
-      is_probono:
-        isProbono === true || isProbono === 'true'
-          ? true
-          : isProbono === false || isProbono === 'false'
-            ? false
-            : undefined,
+      is_probono: boolParam(isProbono),
+      blood_group: bloodGroup || undefined,
+      is_registration_fees_paid: boolParam(isRegistrationFeesPaid),
       ordering,
     }),
     ...tenantOpts(tenantSlug),

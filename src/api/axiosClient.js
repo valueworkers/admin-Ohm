@@ -90,6 +90,7 @@ const isLoginRequest = (config) => {
   return (
     url.includes('auth/login') ||
     url.includes('auth/otp') ||
+    url.includes('auth/request-otp') ||
     url.includes('auth/password-reset')
   )
 }
@@ -122,6 +123,7 @@ const isSessionSafeUrl = (url) => {
     u.includes('api/auth/permissions') ||
     u.includes('api/permissions') ||
     u.includes('api/settings/') ||
+    u.includes('api/auth/settings/') ||
     u.includes('api/catalog/') ||
     u.includes('api/billing/')
   )

@@ -24,7 +24,7 @@ const withTenant = (tenantSlug) => {
   return slug ? { xTenant: slug } : {}
 }
 
-/** Normalize GET /api/settings/profile/ payload. */
+/** Normalize GET /api/auth/settings/profile/ payload. */
 export const normalizeSettingsProfile = (row = {}) => ({
   id: row.id ?? row.pk ?? null,
   first_name: row.first_name || '',
@@ -70,32 +70,35 @@ export const normalizeSettingsNotifications = (row = {}) => {
   }
 }
 
-/** GET /api/settings/profile/ — account (no X-Tenant) or tenant (with slug). */
+/** GET /api/auth/settings/profile/ — Accounts Settings (omit X-Tenant for SA account). */
 export const fetchSettingsProfile = async (tenantSlug) => {
-  const { data } = await api.get('api/settings/profile/', withTenant(tenantSlug))
+  const { data } = await api.get('api/auth/settings/profile/', withTenant(tenantSlug))
   const row = data?.data || data?.profile || data
   return normalizeSettingsProfile(row)
 }
 
-/** PATCH /api/settings/profile/ */
+/** PATCH /api/auth/settings/profile/ — { first_name, last_name } */
 export const updateSettingsProfile = async (payload, tenantSlug) => {
   const { data } = await api.patch(
-    'api/settings/profile/',
-    payload,
+    'api/auth/settings/profile/',
+    {
+      first_name: String(payload.first_name || '').trim(),
+      last_name: String(payload.last_name || '').trim(),
+    },
     withTenant(tenantSlug),
   )
   const row = data?.data || data?.profile || data
   return normalizeSettingsProfile(row)
 }
 
-/** GET /api/settings/appearance/ */
+/** GET /api/auth/settings/appearance/ */
 export const fetchSettingsAppearance = async (tenantSlug) => {
-  const { data } = await api.get('api/settings/appearance/', withTenant(tenantSlug))
+  const { data } = await api.get('api/auth/settings/appearance/', withTenant(tenantSlug))
   const row = data?.data || data?.appearance || data
   return normalizeSettingsAppearance(row)
 }
 
-/** PATCH /api/settings/appearance/ */
+/** PATCH /api/auth/settings/appearance/ — { theme, font_size, font_family } */
 export const updateSettingsAppearance = async (payload, tenantSlug) => {
   const body = {
     theme: payload.theme,
@@ -103,7 +106,7 @@ export const updateSettingsAppearance = async (payload, tenantSlug) => {
     font_family: payload.font_family ?? payload.fontFamily,
   }
   const { data } = await api.patch(
-    'api/settings/appearance/',
+    'api/auth/settings/appearance/',
     body,
     withTenant(tenantSlug),
   )
@@ -111,17 +114,17 @@ export const updateSettingsAppearance = async (payload, tenantSlug) => {
   return normalizeSettingsAppearance(row)
 }
 
-/** GET /api/settings/notifications/ */
+/** GET /api/auth/settings/notifications/ */
 export const fetchSettingsNotifications = async (tenantSlug) => {
   const { data } = await api.get(
-    'api/settings/notifications/',
+    'api/auth/settings/notifications/',
     withTenant(tenantSlug),
   )
   const row = data?.data || data?.notifications || data
   return normalizeSettingsNotifications(row)
 }
 
-/** PATCH /api/settings/notifications/ */
+/** PATCH /api/auth/settings/notifications/ — { channels, categories } */
 export const updateSettingsNotifications = async (payload = {}, tenantSlug) => {
   const normalized = normalizeSettingsNotifications(payload)
   const body = {
@@ -133,7 +136,7 @@ export const updateSettingsNotifications = async (payload = {}, tenantSlug) => {
     },
   }
   const { data } = await api.patch(
-    'api/settings/notifications/',
+    'api/auth/settings/notifications/',
     body,
     withTenant(tenantSlug),
   )

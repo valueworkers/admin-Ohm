@@ -3,17 +3,20 @@ import {
   FiBell,
   FiBriefcase,
   FiCheck,
+  FiCopy,
   FiCreditCard,
   FiDatabase,
   FiDollarSign,
   FiEye,
   FiFileText,
   FiInfo,
+  FiKey,
   FiLoader,
   FiLock,
   FiPlus,
   FiShield,
   FiSidebar,
+  FiTrash2,
   FiUser,
 } from 'react-icons/fi'
 import PageHeader from '../components/ui/PageHeader'
@@ -71,17 +74,95 @@ import {
   labelClass,
 } from '../utils/ui'
 
-const SECTIONS = [
+const ALL_SECTIONS = [
   { id: 'profile', label: 'Profile', hint: 'Name & email', icon: FiUser },
   { id: 'organization', label: 'Organization', hint: 'Org details', icon: FiBriefcase },
   { id: 'appearance', label: 'Appearance', hint: 'Theme & type', icon: FiEye },
   { id: 'notifications', label: 'Notifications', hint: 'Channels', icon: FiBell },
   { id: 'security', label: 'Security', hint: 'Password & 2FA', icon: FiLock },
+  {
+    id: 'tokenLogin',
+    label: 'Token based login',
+    hint: 'API login tokens',
+    icon: FiKey,
+    roles: ['super_admin', 'tenant_admin'],
+  },
   { id: 'billing', label: 'Billing', hint: 'Plan & tax', icon: FiCreditCard },
   { id: 'payments', label: 'Payments', hint: 'Gateways & COD', icon: FiDollarSign },
   { id: 'data', label: 'Data', hint: 'Export & storage', icon: FiDatabase },
   { id: 'pdf', label: 'PDF templates', hint: 'Layout & fonts', icon: FiFileText },
 ]
+
+const TOKEN_TYPES = [
+  {
+    id: 'first_name',
+    label: 'First name',
+    hint: 'Use first name as the login token',
+  },
+  {
+    id: 'first_last',
+    label: 'First + last name',
+    hint: 'Combine first and last name',
+  },
+  {
+    id: 'mobile',
+    label: 'Mobile number',
+    hint: 'Use mobile number as the token',
+  },
+  {
+    id: 'name_phone_mix',
+    label: 'Name + mobile mix',
+    hint: 'First 5 of first name + last 5 of mobile (e.g. QWERT56789)',
+  },
+]
+
+const lettersOnly = (value) => String(value || '').replace(/[^a-zA-Z]/g, '')
+
+const digitsOnly = (value) => String(value || '').replace(/\D/g, '')
+
+const buildLoginTokenValue = (type, { firstName = '', lastName = '', phone = '' } = {}) => {
+  const first = lettersOnly(firstName)
+  const last = lettersOnly(lastName)
+  const mobile = digitsOnly(phone)
+
+  if (type === 'first_name') {
+    if (!first) return { ok: false, error: 'First name is required to build this token.' }
+    return { ok: true, token: first }
+  }
+  if (type === 'first_last') {
+    if (!first || !last) {
+      return { ok: false, error: 'First and last name are required to build this token.' }
+    }
+    return { ok: true, token: `${first}${last}` }
+  }
+  if (type === 'mobile') {
+    if (mobile.length < 8) {
+      return { ok: false, error: 'A valid mobile number is required to build this token.' }
+    }
+    return { ok: true, token: mobile }
+  }
+  if (type === 'name_phone_mix') {
+    if (first.length < 5) {
+      return {
+        ok: false,
+        error: 'First name needs at least 5 letters for this token type.',
+      }
+    }
+    if (mobile.length < 5) {
+      return {
+        ok: false,
+        error: 'Mobile number needs at least 5 digits for this token type.',
+      }
+    }
+    return {
+      ok: true,
+      token: `${first.slice(0, 5).toUpperCase()}${mobile.slice(-5)}`,
+    }
+  }
+  return { ok: false, error: 'Choose a token type.' }
+}
+
+const tokenTypeLabel = (id) => TOKEN_TYPES.find((t) => t.id === id)?.label || id
 
 const PAYMENT_MODES = [
   { id: 'razorpay', label: 'Razorpay', hint: 'Cards, UPI, netbanking' },
@@ -110,6 +191,11 @@ const SECTION_META = {
   security: {
     title: 'Security & privacy',
     description: 'Password, two-factor auth, sessions, and recent sign-ins.',
+  },
+  tokenLogin: {
+    title: 'Token based login',
+    description:
+      'Build login tokens from first name, full name, mobile, or name+mobile mix. Expiry from 1 day to custom. UI only for now.',
   },
   billing: {
     title: 'Billing & subscription',
@@ -148,7 +234,8 @@ const SETTINGS_NAV_KEY = 'sc_settings_nav_collapsed'
 
 const SettingsPage = ({ mode = 'account' } = {}) => {
   const isTenantMode = mode === 'tenant'
-  const { tenant, tenantId, canWrite, isSuperAdmin } = useAccess()
+  const { tenant, tenantId, canWrite, isSuperAdmin, isTenantAdmin } = useAccess()
+  const canManageLoginTokens = isSuperAdmin || isTenantAdmin
   // Account (SA): APIs without X-Tenant. Tenant settings: same APIs + X-Tenant slug.
   const settingsTenantSlug = isTenantMode ? resolveSettingsTenantSlug(tenant) : ''
   const useApiSettings =
@@ -186,6 +273,73 @@ const SettingsPage = ({ mode = 'account' } = {}) => {
   const [razorConnecting, setRazorConnecting] = useState(false)
   const [razorManageOpen, setRazorManageOpen] = useState(false)
   const [cashManageOpen, setCashManageOpen] = useState(false)
+  const [loginTokens, setLoginTokens] = useState([])
+  const [tokenForm, setTokenForm] = useState({
+    type: 'first_name',
+    label: '',
+    expiryMode: '1',
+    customDays: '7',
+  })
+  const [revealedToken, setRevealedToken] = useState(null)
+  const [tokenRevokeTarget, setTokenRevokeTarget] = useState(null)
+  const [tokenCopied, setTokenCopied] = useState(false)
+
+  const authUser = getAuthUser()
+  const tokenSource = useMemo(
+    () => ({
+      firstName: settings.profile?.first_name || authUser?.first_name || '',
+      lastName: settings.profile?.last_name || authUser?.last_name || '',
+      phone: authUser?.phone || authUser?.mobile_number || '',
+    }),
+    [
+      settings.profile?.first_name,
+      settings.profile?.last_name,
+      authUser?.first_name,
+      authUser?.last_name,
+      authUser?.phone,
+      authUser?.mobile_number,
+    ],
+  )
+
+  const tokenPreview = useMemo(
+    () => buildLoginTokenValue(tokenForm.type, tokenSource),
+    [tokenForm.type, tokenSource],
+  )
+
+  const resolveTokenExpiryDays = () => {
+    if (tokenForm.expiryMode === 'custom') {
+      const days = Number(tokenForm.customDays)
+      if (!Number.isFinite(days) || days < 1 || !Number.isInteger(days)) {
+        return { ok: false, error: 'Custom expiry must be a whole number of days (minimum 1).' }
+      }
+      if (days > 3650) {
+        return { ok: false, error: 'Custom expiry cannot exceed 3650 days.' }
+      }
+      return { ok: true, days }
+    }
+    const days = Number(tokenForm.expiryMode)
+    if (!Number.isFinite(days) || days < 1) {
+      return { ok: false, error: 'Choose an expiry of at least 1 day.' }
+    }
+    return { ok: true, days }
+  }
+
+  const sections = useMemo(
+    () =>
+      ALL_SECTIONS.filter((s) => {
+        if (!s.roles) return true
+        if (s.roles.includes('super_admin') && isSuperAdmin) return true
+        if (s.roles.includes('tenant_admin') && isTenantAdmin) return true
+        return false
+      }),
+    [isSuperAdmin, isTenantAdmin],
+  )
+
+  useEffect(() => {
+    if (section === 'tokenLogin' && !canManageLoginTokens) {
+      setSection(isTenantMode ? 'organization' : 'profile')
+    }
+  }, [section, canManageLoginTokens, isTenantMode])
 
   const maskAccount = (value) => {
     const s = String(value || '').trim()
@@ -381,9 +535,72 @@ const SettingsPage = ({ mode = 'account' } = {}) => {
   }, [navCollapsed])
 
   const sectionTitle = useMemo(
-    () => SECTIONS.find((s) => s.id === section)?.label || 'Settings',
+    () => ALL_SECTIONS.find((s) => s.id === section)?.label || 'Settings',
     [section],
   )
+
+  const createLoginToken = () => {
+    const built = buildLoginTokenValue(tokenForm.type, tokenSource)
+    if (!built.ok) {
+      setStatus({ type: 'error', message: built.error })
+      return
+    }
+    const expiry = resolveTokenExpiryDays()
+    if (!expiry.ok) {
+      setStatus({ type: 'error', message: expiry.error })
+      return
+    }
+    const typeMeta = TOKEN_TYPES.find((t) => t.id === tokenForm.type)
+    const label =
+      String(tokenForm.label || '').trim() || typeMeta?.label || 'Login token'
+    const raw = built.token
+    const now = Date.now()
+    const row = {
+      id: `tok-${now}`,
+      name: label,
+      type: tokenForm.type,
+      typeLabel: typeMeta?.label || tokenForm.type,
+      token: raw,
+      prefix: raw.length > 14 ? `${raw.slice(0, 12)}…` : raw,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + expiry.days * 86400000).toISOString(),
+      expiryDays: expiry.days,
+      lastUsedAt: null,
+      status: 'active',
+    }
+    setLoginTokens((list) => [row, ...list])
+    setRevealedToken({ id: row.id, token: raw, name: row.name, typeLabel: row.typeLabel })
+    setTokenForm((f) => ({
+      ...f,
+      label: '',
+      expiryMode: '1',
+      customDays: '7',
+    }))
+    setTokenCopied(false)
+    setStatus({
+      type: 'success',
+      message: 'Token created (UI only). Copy it now — it won’t be shown again.',
+    })
+  }
+
+  const copyRevealedToken = async () => {
+    if (!revealedToken?.token) return
+    try {
+      await navigator.clipboard.writeText(revealedToken.token)
+      setTokenCopied(true)
+      setStatus({ type: 'success', message: 'Token copied to clipboard.' })
+    } catch {
+      setStatus({ type: 'error', message: 'Could not copy. Select and copy the token manually.' })
+    }
+  }
+
+  const confirmRevokeLoginToken = () => {
+    if (!tokenRevokeTarget) return
+    setLoginTokens((list) => list.filter((t) => t.id !== tokenRevokeTarget.id))
+    if (revealedToken?.id === tokenRevokeTarget.id) setRevealedToken(null)
+    setTokenRevokeTarget(null)
+    setStatus({ type: 'success', message: 'Token revoked (UI only).' })
+  }
 
   const patch = (key, value) => setSettings((s) => ({ ...s, [key]: value }))
 
@@ -1009,6 +1226,11 @@ const SettingsPage = ({ mode = 'account' } = {}) => {
     else if (section === 'pdf') savePdfTemplates()
     else if (section === 'security')
       setStatus({ type: 'success', message: 'Use the actions below for security changes.' })
+    else if (section === 'tokenLogin')
+      setStatus({
+        type: 'success',
+        message: 'Use Generate token / Revoke below. API wiring comes later.',
+      })
   }
 
   return (
@@ -1062,7 +1284,7 @@ const SettingsPage = ({ mode = 'account' } = {}) => {
             </button>
           </div>
           <nav className="space-y-1" aria-label="Settings sections">
-            {SECTIONS.map((s) => {
+            {sections.map((s) => {
               const active = section === s.id
               return (
                 <button
@@ -1682,6 +1904,222 @@ const SettingsPage = ({ mode = 'account' } = {}) => {
                       </li>
                     ))}
                   </ul>
+                </SectionCard>
+              </div>
+            ) : null}
+
+            {/* TOKEN BASED LOGIN — Super Admin & Tenant Admin only */}
+            {section === 'tokenLogin' && canManageLoginTokens ? (
+              <div className="space-y-4">
+                <SectionCard
+                  title="Create login token"
+                  description="Pick a token format from your profile details. Expiry is 1 day minimum, or set custom days. UI only for now."
+                >
+                  <div className="space-y-4">
+                    <div>
+                      <p className={`${labelClass} mb-2`}>Token type</p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {TOKEN_TYPES.map((opt) => {
+                          const active = tokenForm.type === opt.id
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setTokenForm((f) => ({ ...f, type: opt.id }))}
+                              className={`rounded-xl border px-3.5 py-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/30 ${
+                                active
+                                  ? 'border-brand-300 bg-brand-50 ring-1 ring-brand-100'
+                                  : 'border-stone-200 bg-white hover:bg-stone-50'
+                              }`}
+                              aria-pressed={active}
+                            >
+                              <span className="block text-sm font-semibold text-stone-900">
+                                {opt.label}
+                              </span>
+                              <span className="mt-0.5 block text-xs text-stone-500">{opt.hint}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-3 text-sm text-stone-600">
+                      <p>
+                        <span className="font-medium text-stone-800">Source · </span>
+                        {tokenSource.firstName || '—'} {tokenSource.lastName || ''}
+                        {tokenSource.phone ? ` · ${tokenSource.phone}` : ' · no mobile on profile'}
+                      </p>
+                      <p className="mt-1.5">
+                        <span className="font-medium text-stone-800">Preview · </span>
+                        {tokenPreview.ok ? (
+                          <span className="font-mono text-ink">{tokenPreview.token}</span>
+                        ) : (
+                          <span className="text-amber-800">{tokenPreview.error}</span>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_160px_160px_auto]">
+                      <label className="block min-w-0">
+                        <span className={labelClass}>Label (optional)</span>
+                        <input
+                          className={fieldClass}
+                          placeholder="e.g. Ops tablet, CI"
+                          value={tokenForm.label}
+                          onChange={(e) =>
+                            setTokenForm((f) => ({ ...f, label: e.target.value }))
+                          }
+                          maxLength={80}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className={labelClass}>Expiry</span>
+                        <select
+                          className={fieldClass}
+                          value={tokenForm.expiryMode}
+                          onChange={(e) =>
+                            setTokenForm((f) => ({ ...f, expiryMode: e.target.value }))
+                          }
+                        >
+                          <option value="1">1 day</option>
+                          <option value="3">3 days</option>
+                          <option value="7">7 days</option>
+                          <option value="14">14 days</option>
+                          <option value="30">30 days</option>
+                          <option value="custom">Custom days…</option>
+                        </select>
+                      </label>
+                      {tokenForm.expiryMode === 'custom' ? (
+                        <label className="block">
+                          <span className={labelClass}>
+                            Days <span className="text-rose-600">*</span>
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={3650}
+                            step={1}
+                            className={fieldClass}
+                            value={tokenForm.customDays}
+                            onChange={(e) =>
+                              setTokenForm((f) => ({ ...f, customDays: e.target.value }))
+                            }
+                            placeholder="e.g. 45"
+                          />
+                        </label>
+                      ) : (
+                        <div className="hidden lg:block" aria-hidden />
+                      )}
+                      <div className="flex items-end">
+                        <button
+                          type="button"
+                          className={btnPrimary}
+                          onClick={createLoginToken}
+                          disabled={!tokenPreview.ok}
+                        >
+                          <FiPlus className="h-4 w-4" aria-hidden />
+                          Generate token
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </SectionCard>
+
+                {revealedToken ? (
+                  <SectionCard
+                    title="Copy your token"
+                    description="Store this securely. You won’t be able to view it again."
+                    action={
+                      <button type="button" className={btnSecondary} onClick={copyRevealedToken}>
+                        <FiCopy className="h-4 w-4" aria-hidden />
+                        {tokenCopied ? 'Copied' : 'Copy'}
+                      </button>
+                    }
+                  >
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3">
+                      <p className="text-xs font-medium text-amber-900">
+                        {revealedToken.name}
+                        {revealedToken.typeLabel ? ` · ${revealedToken.typeLabel}` : ''}
+                      </p>
+                      <p className="mt-1 break-all font-mono text-sm text-ink">{revealedToken.token}</p>
+                    </div>
+                    <button
+                      type="button"
+                      className={`${btnGhost} mt-3`}
+                      onClick={() => setRevealedToken(null)}
+                    >
+                      I’ve saved it — dismiss
+                    </button>
+                  </SectionCard>
+                ) : null}
+
+                <SectionCard
+                  title="Active tokens"
+                  description={
+                    loginTokens.length
+                      ? `${loginTokens.length} token${loginTokens.length === 1 ? '' : 's'} on this account (demo list).`
+                      : 'No tokens yet. Generate one above.'
+                  }
+                >
+                  {loginTokens.length === 0 ? (
+                    <p className="text-sm text-stone-500">
+                      When the API is ready, tokens created here will authenticate as your user.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-stone-200">
+                      <table className="min-w-full text-left text-sm">
+                        <thead className="bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
+                          <tr>
+                            <th className="px-3 py-2.5 font-semibold">Label</th>
+                            <th className="px-3 py-2.5 font-semibold">Type</th>
+                            <th className="px-3 py-2.5 font-semibold">Token</th>
+                            <th className="px-3 py-2.5 font-semibold">Expires</th>
+                            <th className="px-3 py-2.5 text-right font-semibold">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-stone-100">
+                          {loginTokens.map((row) => (
+                            <tr key={row.id} className="hover:bg-stone-50/80">
+                              <td className="px-3 py-3 font-medium text-stone-900">{row.name}</td>
+                              <td className="px-3 py-3 text-stone-600">
+                                {row.typeLabel || tokenTypeLabel(row.type)}
+                              </td>
+                              <td className="px-3 py-3 font-mono text-xs text-stone-600">
+                                {row.token || row.prefix}
+                              </td>
+                              <td className="px-3 py-3 text-stone-600">
+                                {row.expiresAt ? (
+                                  <>
+                                    {formatWhen(row.expiresAt)}
+                                    {row.expiryDays ? (
+                                      <span className="mt-0.5 block text-xs text-stone-400">
+                                        {row.expiryDays} day{row.expiryDays === 1 ? '' : 's'}
+                                      </span>
+                                    ) : null}
+                                  </>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td className="px-3 py-3">
+                                <div className="flex justify-end">
+                                  <button
+                                    type="button"
+                                    className={`${btnGhost} text-rose-600 hover:bg-rose-50`}
+                                    onClick={() => setTokenRevokeTarget(row)}
+                                    aria-label={`Revoke ${row.name}`}
+                                  >
+                                    <FiTrash2 className="h-3.5 w-3.5" aria-hidden />
+                                    Revoke
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </SectionCard>
               </div>
             ) : null}
@@ -2447,6 +2885,14 @@ const SettingsPage = ({ mode = 'account' } = {}) => {
         onClose={() => setSignOutOpen(false)}
       />
 
+      <ConfirmDialog
+        open={Boolean(tokenRevokeTarget)}
+        title="Revoke login token?"
+        message={`${tokenRevokeTarget?.name || 'This token'} will stop working immediately (UI only for now).`}
+        confirmLabel="Revoke"
+        onConfirm={confirmRevokeLoginToken}
+        onClose={() => setTokenRevokeTarget(null)}
+      />
     </div>
   )
 }

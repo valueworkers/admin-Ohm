@@ -1,5 +1,13 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FiEdit2, FiFileText, FiPlus, FiTrash2 } from 'react-icons/fi'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  FiDownload,
+  FiEdit2,
+  FiExternalLink,
+  FiFileText,
+  FiPlus,
+  FiTrash2,
+  FiZoomIn,
+} from 'react-icons/fi'
 import {
   BLOOD_GROUPS,
   GENDERS,
@@ -15,11 +23,15 @@ import {
   fetchPatientDocuments,
 } from '../api/patientDocuments'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
+import ColumnChooser from '../components/ui/ColumnChooser'
+import DraggableTh from '../components/ui/DraggableTh'
 import Modal from '../components/ui/Modal'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
 import { useAccess } from '../hooks/useAccess'
+import { useColumnOrder } from '../hooks/useColumnOrder'
+import { useColumnVisibility } from '../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../utils/errors'
 import { resolveCatalogTenantSlug } from '../utils/tenantHeader'
 import {
@@ -62,6 +74,47 @@ const EMPTY = {
 
 const EMPTY_DOC = { title: '', remarks: '', files: [] }
 
+const fileUrl = (file) => {
+  if (typeof file === 'string') return file.trim()
+  return String(
+    file?.url || file?.file || file?.image || file?.file_url || file?.download_url || '',
+  ).trim()
+}
+
+const fileNameOf = (file) => {
+  if (typeof file === 'string') {
+    const part = file.split('?')[0].split('/').pop()
+    return part || 'File'
+  }
+  return String(file?.name || file?.filename || file?.original_name || 'File').trim() || 'File'
+}
+
+const isImageFile = (file) => {
+  if (typeof file === 'string') return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file)
+  const mime = String(file?.content_type || file?.mime_type || file?.type || '').toLowerCase()
+  if (mime.startsWith('image/')) return true
+  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(fileUrl(file) || fileNameOf(file))
+}
+
+const primaryFile = (doc) => (Array.isArray(doc?.files) && doc.files[0] ? doc.files[0] : null)
+
+const openUrl = (url) => {
+  if (!url) return
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+const downloadUrl = (url, name = 'document') => {
+  if (!url) return
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.target = '_blank'
+  a.rel = 'noopener noreferrer'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
 const SORT_OPTIONS = [
   { value: '-registration_date', label: 'Newest registered' },
   { value: 'registration_date', label: 'Oldest registered' },
@@ -75,38 +128,41 @@ const SORT_OPTIONS = [
 ]
 
 const PATIENT_COLUMNS = [
-  { id: 'patient_id', label: 'Patient ID' },
-  { id: 'full_name', label: 'Full name' },
-  { id: 'first_name', label: 'First name' },
-  { id: 'last_name', label: 'Last name' },
-  { id: 'email', label: 'Email' },
-  { id: 'phone', label: 'Phone' },
-  { id: 'address', label: 'Address' },
-  { id: 'age', label: 'Age' },
-  { id: 'gender', label: 'Gender' },
-  { id: 'blood_group', label: 'Blood group' },
-  { id: 'preferred_language', label: 'Language' },
-  { id: 'emergency_contact', label: 'Emergency contact' },
-  { id: 'emergency_phone', label: 'Emergency phone' },
-  { id: 'emergency_contact_2', label: 'Emergency contact 2' },
-  { id: 'emergency_phone_2', label: 'Emergency phone 2' },
-  { id: 'medical_conditions', label: 'Medical conditions' },
-  { id: 'allergies', label: 'Allergies' },
-  { id: 'present_health_condition', label: 'Present health' },
-  { id: 'education_qualifications', label: 'Education' },
-  { id: 'earlier_occupation', label: 'Earlier occupation' },
-  { id: 'year_of_retirement', label: 'Retirement year' },
-  { id: 'affiliate', label: 'Affiliate' },
-  { id: 'source', label: 'Source' },
-  { id: 'referred_by', label: 'Referred by' },
-  { id: 'is_probono', label: 'Pro bono' },
-  { id: 'is_registration_fees_paid', label: 'Reg. fees' },
-  { id: 'is_active', label: 'Active' },
-  { id: 'is_deleted', label: 'Deleted' },
-  { id: 'registration_date', label: 'Registered' },
-  { id: 'updated_at', label: 'Updated' },
-  { id: 'registered_by', label: 'Registered by' },
+  { id: 'patient_id', label: 'Patient ID', defaultOn: true },
+  { id: 'full_name', label: 'Full name', defaultOn: true },
+  { id: 'first_name', label: 'First name', defaultOn: false },
+  { id: 'last_name', label: 'Last name', defaultOn: false },
+  { id: 'email', label: 'Email', defaultOn: true },
+  { id: 'phone', label: 'Phone', defaultOn: true },
+  { id: 'address', label: 'Address', defaultOn: false },
+  { id: 'age', label: 'Age', defaultOn: true },
+  { id: 'gender', label: 'Gender', defaultOn: true },
+  { id: 'blood_group', label: 'Blood group', defaultOn: true },
+  { id: 'preferred_language', label: 'Language', defaultOn: false },
+  { id: 'emergency_contact', label: 'Emergency contact', defaultOn: false },
+  { id: 'emergency_phone', label: 'Emergency phone', defaultOn: false },
+  { id: 'emergency_contact_2', label: 'Emergency contact 2', defaultOn: false },
+  { id: 'emergency_phone_2', label: 'Emergency phone 2', defaultOn: false },
+  { id: 'medical_conditions', label: 'Medical conditions', defaultOn: false },
+  { id: 'allergies', label: 'Allergies', defaultOn: false },
+  { id: 'present_health_condition', label: 'Present health', defaultOn: false },
+  { id: 'education_qualifications', label: 'Education', defaultOn: false },
+  { id: 'earlier_occupation', label: 'Earlier occupation', defaultOn: false },
+  { id: 'year_of_retirement', label: 'Retirement year', defaultOn: false },
+  { id: 'affiliate', label: 'Affiliate', defaultOn: false },
+  { id: 'source', label: 'Source', defaultOn: false },
+  { id: 'referred_by', label: 'Referred by', defaultOn: false },
+  { id: 'is_probono', label: 'Pro bono', defaultOn: true },
+  { id: 'is_registration_fees_paid', label: 'Reg. fees', defaultOn: true },
+  { id: 'is_active', label: 'Active', defaultOn: true },
+  { id: 'is_deleted', label: 'Deleted', defaultOn: false },
+  { id: 'registration_date', label: 'Registered', defaultOn: true },
+  { id: 'updated_at', label: 'Updated', defaultOn: false },
+  { id: 'registered_by', label: 'Registered by', defaultOn: false },
 ]
+
+const PATIENT_COLUMN_IDS = PATIENT_COLUMNS.map((c) => c.id)
+const DEFAULT_VISIBLE = PATIENT_COLUMNS.filter((c) => c.defaultOn).map((c) => c.id)
 
 const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim())
 
@@ -140,10 +196,11 @@ const yesNoChip = (on, yes = 'Yes', no = 'No', yesClass = 'bg-brand-50 text-bran
   </span>
 )
 
-const cellText = (v, { capitalize = false, mono = false, clamp = false } = {}) => {
+const cellText = (v, { key, capitalize = false, mono = false, clamp = false } = {}) => {
   const text = v == null || v === '' ? '—' : String(v)
   return (
     <td
+      key={key}
       className={`px-3 py-3 text-stone-600 ${mono ? 'font-mono text-xs' : ''} ${
         capitalize ? 'capitalize' : ''
       } ${clamp ? 'max-w-[14rem] truncate' : 'whitespace-nowrap'}`}
@@ -157,10 +214,10 @@ const cellText = (v, { capitalize = false, mono = false, clamp = false } = {}) =
 const renderPatientCell = (colId, row) => {
   switch (colId) {
     case 'patient_id':
-      return cellText(row.patient_id || row.id, { mono: true })
+      return cellText(row.patient_id || row.id, { key: colId, mono: true })
     case 'full_name':
       return (
-        <td className="whitespace-nowrap px-3 py-3 font-semibold text-stone-900">
+        <td key={colId} className="whitespace-nowrap px-3 py-3 font-semibold text-stone-900">
           {patientFullName(row)}
         </td>
       )
@@ -179,41 +236,45 @@ const renderPatientCell = (colId, row) => {
     case 'source':
     case 'referred_by':
     case 'blood_group':
-      return cellText(row[colId])
+      return cellText(row[colId], { key: colId })
     case 'address':
     case 'medical_conditions':
     case 'allergies':
     case 'present_health_condition':
-      return cellText(row[colId], { clamp: true })
+      return cellText(row[colId], { key: colId, clamp: true })
     case 'age':
     case 'year_of_retirement':
-      return cellText(row[colId] ?? '—')
+      return cellText(row[colId] ?? '—', { key: colId })
     case 'gender':
-      return cellText(row.gender, { capitalize: true })
+      return cellText(row.gender, { key: colId, capitalize: true })
     case 'is_probono':
-      return <td className="px-3 py-3">{yesNoChip(row.is_probono)}</td>
+      return (
+        <td key={colId} className="px-3 py-3">
+          {yesNoChip(row.is_probono)}
+        </td>
+      )
     case 'is_registration_fees_paid':
       return (
-        <td className="px-3 py-3">
+        <td key={colId} className="px-3 py-3">
           {yesNoChip(row.is_registration_fees_paid, 'Paid', 'Unpaid', 'bg-emerald-50 text-emerald-800')}
         </td>
       )
     case 'is_active':
       return (
-        <td className="px-3 py-3">
+        <td key={colId} className="px-3 py-3">
           {yesNoChip(row.is_active, 'Active', 'Inactive', 'bg-emerald-50 text-emerald-800')}
         </td>
       )
     case 'is_deleted':
       return (
-        <td className="px-3 py-3">
+        <td key={colId} className="px-3 py-3">
           {yesNoChip(row.is_deleted, 'Yes', 'No', 'bg-rose-50 text-rose-700')}
         </td>
       )
     case 'registration_date':
-      return cellText(shortDate(row.registration_date))
+      return cellText(shortDate(row.registration_date), { key: colId })
     case 'updated_at':
-      return cellText(shortDateTime(row.updated_at))
+      return cellText(shortDateTime(row.updated_at), { key: colId })
     case 'registered_by':
       return cellText(
         row.registered_by == null
@@ -224,9 +285,10 @@ const renderPatientCell = (colId, row) => {
               row.registered_by.id ||
               '—'
             : row.registered_by,
+        { key: colId },
       )
     default:
-      return cellText(row[colId])
+      return cellText(row[colId], { key: colId })
   }
 }
 
@@ -258,28 +320,6 @@ const formFromRow = (row = {}) => ({
   is_registration_fees_paid: Boolean(row.is_registration_fees_paid),
 })
 
-const sortPatients = (list, sortBy) => {
-  const desc = sortBy.startsWith('-')
-  const field = desc ? sortBy.slice(1) : sortBy
-  const cmpStr = (a, b) =>
-    String(a || '').localeCompare(String(b || ''), undefined, { sensitivity: 'base' })
-  const cmpNum = (a, b) => (Number(a) || 0) - (Number(b) || 0)
-  const cmpDate = (a, b) => new Date(a || 0).getTime() - new Date(b || 0).getTime()
-  const sorted = [...list]
-  sorted.sort((a, b) => {
-    let diff = 0
-    if (field === 'age') diff = cmpNum(a.age, b.age)
-    else if (field === 'registration_date' || field === 'updated_at') {
-      diff = cmpDate(a[field], b[field])
-    } else if (field === 'patient_id') diff = cmpStr(a.patient_id, b.patient_id)
-    else if (field === 'first_name') {
-      diff = cmpStr(patientFullName(a), patientFullName(b))
-    } else diff = cmpStr(a[field], b[field])
-    return desc ? -diff : diff
-  })
-  return sorted
-}
-
 const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
   const access = useAccess()
   const canWrite = canWriteProp ?? access.canWrite
@@ -296,6 +336,11 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
   const [bloodFilter, setBloodFilter] = useState('')
   const [feesFilter, setFeesFilter] = useState('')
   const [sortBy, setSortBy] = useState('-registration_date')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [count, setCount] = useState(0)
+  const [hasNext, setHasNext] = useState(false)
+  const [hasPrevious, setHasPrevious] = useState(false)
   const [status, setStatus] = useState({ type: '', message: '' })
 
   const [modalOpen, setModalOpen] = useState(false)
@@ -313,46 +358,83 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
   const [docSaving, setDocSaving] = useState(false)
   const [docDeleteTarget, setDocDeleteTarget] = useState(null)
   const [docDeleting, setDocDeleting] = useState(false)
+  const [docPreview, setDocPreview] = useState(null)
   const docFileRef = useRef(null)
 
+  const { columnOrder, moveColumn } = useColumnOrder(
+    'sc_ops_customers_col_order_v1',
+    PATIENT_COLUMN_IDS,
+  )
+  const { visibleIds, toggleColumn, showAll, showDefault } = useColumnVisibility(
+    'sc_ops_customers_visible_cols_v1',
+    PATIENT_COLUMN_IDS,
+    DEFAULT_VISIBLE,
+  )
+  const visibleColumns = useMemo(
+    () =>
+      columnOrder
+        .filter((id) => visibleIds.includes(id))
+        .map((id) => PATIENT_COLUMNS.find((c) => c.id === id))
+        .filter(Boolean),
+    [columnOrder, visibleIds],
+  )
+
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }))
+
+  const totalPages = Math.max(1, Math.ceil((count || 0) / pageSize) || 1)
 
   const load = useCallback(async () => {
     if (!tenantSlug) {
       setRows([])
+      setCount(0)
+      setHasNext(false)
+      setHasPrevious(false)
       setLoadError('')
       return
     }
     setLoading(true)
     setLoadError('')
     try {
-      const { results } = await fetchPatients(tenantSlug, {
+      const data = await fetchPatients(tenantSlug, {
         search: search || undefined,
         gender: genderFilter || undefined,
         isActive: activeFilter === '' ? undefined : activeFilter,
         isProbono: probonoFilter === '' ? undefined : probonoFilter,
+        bloodGroup: bloodFilter || undefined,
+        isRegistrationFeesPaid: feesFilter === '' ? undefined : feesFilter,
         ordering: sortBy || undefined,
+        page,
+        pageSize,
       })
-      setRows(results)
+      setRows(data.results)
+      setCount(Number(data.count) || data.results.length)
+      setHasNext(Boolean(data.next))
+      setHasPrevious(Boolean(data.previous) || page > 1)
     } catch (err) {
       setRows([])
+      setCount(0)
+      setHasNext(false)
+      setHasPrevious(false)
       setLoadError(apiErrorMessage(err, 'Could not load patients.'))
     } finally {
       setLoading(false)
     }
-  }, [tenantSlug, search, genderFilter, activeFilter, probonoFilter, sortBy])
+  }, [
+    tenantSlug,
+    search,
+    genderFilter,
+    activeFilter,
+    probonoFilter,
+    bloodFilter,
+    feesFilter,
+    sortBy,
+    page,
+    pageSize,
+  ])
 
   useEffect(() => {
     load()
   }, [load])
-
-  const visibleRows = useMemo(() => {
-    let list = rows
-    if (bloodFilter) list = list.filter((r) => r.blood_group === bloodFilter)
-    if (feesFilter === 'true') list = list.filter((r) => r.is_registration_fees_paid)
-    if (feesFilter === 'false') list = list.filter((r) => !r.is_registration_fees_paid)
-    return sortPatients(list, sortBy)
-  }, [rows, bloodFilter, feesFilter, sortBy])
 
   const filtering = Boolean(
     search ||
@@ -371,6 +453,12 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
     setProbonoFilter('')
     setBloodFilter('')
     setFeesFilter('')
+    setPage(1)
+  }
+
+  const applySearch = () => {
+    setPage(1)
+    setSearch(searchInput.trim())
   }
 
   const loadDocs = useCallback(
@@ -560,120 +648,149 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
       ) : null}
       {status.message ? <StatusBanner type={status.type} message={status.message} /> : null}
 
-      <div className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-white p-3 shadow-sm sm:flex-row sm:flex-wrap sm:items-end md:p-4">
-        <label className="block min-w-0 flex-1 sm:min-w-[12rem]">
-          <span className={labelClass}>Search</span>
+      <div className="space-y-3 rounded-xl border border-stone-200 bg-white p-3 shadow-sm md:p-4">
+        <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
           <input
             type="search"
-            className={fieldClass}
+            className={`${fieldClass} !w-[220px] shrink-0 sm:!w-[260px]`}
             placeholder="Name, email, phone, ID…"
             aria-label="Search patients"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') setSearch(searchInput.trim())
+              if (e.key === 'Enter') applySearch()
             }}
           />
-        </label>
-        <label className="block sm:w-36">
-          <span className={labelClass}>Gender</span>
+          <button
+            type="button"
+            className={`${btnPrimary} shrink-0`}
+            onClick={applySearch}
+            disabled={!tenantSlug}
+          >
+            Search
+          </button>
+          <label className="inline-flex shrink-0 items-center gap-2 text-sm text-stone-600">
+            <span className="whitespace-nowrap">Rows</span>
+            <select
+              className={`${fieldClass} !w-auto min-w-[72px]`}
+              value={pageSize}
+              onChange={(e) => {
+                setPage(1)
+                setPageSize(Number(e.target.value) || 20)
+              }}
+              aria-label="Rows per page"
+            >
+              {[20, 40, 60, 100].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="ml-auto shrink-0">
+            <ColumnChooser
+              columns={PATIENT_COLUMNS}
+              visibleIds={visibleIds}
+              onToggle={(id) => toggleColumn(id, { minVisible: 2 })}
+              onShowAll={showAll}
+              onShowDefault={showDefault}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-t border-stone-100 pt-3">
           <select
-            className={fieldClass}
+            className={`${fieldClass} !w-auto min-w-[130px] shrink-0`}
             aria-label="Filter by gender"
             value={genderFilter}
-            onChange={(e) => setGenderFilter(e.target.value)}
+            onChange={(e) => {
+              setPage(1)
+              setGenderFilter(e.target.value)
+            }}
           >
-            <option value="">All</option>
+            <option value="">All genders</option>
             {GENDERS.map((g) => (
               <option key={g.value} value={g.value}>
                 {g.label}
               </option>
             ))}
           </select>
-        </label>
-        <label className="block sm:w-36">
-          <span className={labelClass}>Status</span>
           <select
-            className={fieldClass}
+            className={`${fieldClass} !w-auto min-w-[130px] shrink-0`}
             aria-label="Filter by active status"
             value={activeFilter}
-            onChange={(e) => setActiveFilter(e.target.value)}
+            onChange={(e) => {
+              setPage(1)
+              setActiveFilter(e.target.value)
+            }}
           >
-            <option value="">All</option>
+            <option value="">All statuses</option>
             <option value="true">Active</option>
             <option value="false">Inactive</option>
           </select>
-        </label>
-        <label className="block sm:w-36">
-          <span className={labelClass}>Pro bono</span>
           <select
-            className={fieldClass}
+            className={`${fieldClass} !w-auto min-w-[140px] shrink-0`}
             aria-label="Filter by pro bono"
             value={probonoFilter}
-            onChange={(e) => setProbonoFilter(e.target.value)}
+            onChange={(e) => {
+              setPage(1)
+              setProbonoFilter(e.target.value)
+            }}
           >
-            <option value="">All</option>
-            <option value="true">Yes</option>
-            <option value="false">No</option>
+            <option value="">Pro bono · All</option>
+            <option value="true">Pro bono · Yes</option>
+            <option value="false">Pro bono · No</option>
           </select>
-        </label>
-        <label className="block sm:w-32">
-          <span className={labelClass}>Blood</span>
           <select
-            className={fieldClass}
+            className={`${fieldClass} !w-auto min-w-[120px] shrink-0`}
             aria-label="Filter by blood group"
             value={bloodFilter}
-            onChange={(e) => setBloodFilter(e.target.value)}
+            onChange={(e) => {
+              setPage(1)
+              setBloodFilter(e.target.value)
+            }}
           >
-            <option value="">All</option>
+            <option value="">All blood</option>
             {BLOOD_GROUPS.map((b) => (
               <option key={b} value={b}>
                 {b}
               </option>
             ))}
           </select>
-        </label>
-        <label className="block sm:w-40">
-          <span className={labelClass}>Reg. fees</span>
           <select
-            className={fieldClass}
+            className={`${fieldClass} !w-auto min-w-[140px] shrink-0`}
             aria-label="Filter by registration fees"
             value={feesFilter}
-            onChange={(e) => setFeesFilter(e.target.value)}
+            onChange={(e) => {
+              setPage(1)
+              setFeesFilter(e.target.value)
+            }}
           >
-            <option value="">All</option>
-            <option value="true">Paid</option>
-            <option value="false">Unpaid</option>
+            <option value="">Reg. fees · All</option>
+            <option value="true">Fees paid</option>
+            <option value="false">Fees unpaid</option>
           </select>
-        </label>
-        <label className="block sm:w-48">
-          <span className={labelClass}>Sort</span>
           <select
-            className={fieldClass}
+            className={`${fieldClass} !w-auto min-w-[180px] shrink-0`}
             aria-label="Sort patients"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
+            onChange={(e) => {
+              setPage(1)
+              setSortBy(e.target.value)
+            }}
           >
             {SORT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
-                {o.label}
+                Sort · {o.label}
               </option>
             ))}
           </select>
-        </label>
-        <button
-          type="button"
-          className={btnSecondary}
-          onClick={() => setSearch(searchInput.trim())}
-          disabled={!tenantSlug}
-        >
-          Search
-        </button>
-        {filtering ? (
-          <button type="button" className={btnGhost} onClick={clearFilters}>
-            Clear filters
-          </button>
-        ) : null}
+          {filtering ? (
+            <button type="button" className={`${btnGhost} shrink-0`} onClick={clearFilters}>
+              Clear
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className={tableWrapClass}>
@@ -683,7 +800,7 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
           <LoadingState label="Loading patients…" />
         ) : loadError ? (
           <ErrorState bare message={loadError} onRetry={load} />
-        ) : visibleRows.length === 0 ? (
+        ) : rows.length === 0 ? (
           <EmptyState
             bare
             title={filtering ? 'No matching patients' : 'No patients'}
@@ -702,10 +819,15 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
             <table className="min-w-full text-left text-sm">
               <thead className={tableHeadClass}>
                 <tr>
-                  {PATIENT_COLUMNS.map((col) => (
-                    <th key={col.id} className="whitespace-nowrap px-3 py-3">
+                  {visibleColumns.map((col) => (
+                    <DraggableTh
+                      key={col.id}
+                      id={col.id}
+                      onReorder={moveColumn}
+                      className="whitespace-nowrap px-3 py-3"
+                    >
                       {col.label}
-                    </th>
+                    </DraggableTh>
                   ))}
                   <th className="sticky right-0 bg-stone-50 px-3 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                     Actions
@@ -713,11 +835,9 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
-                {visibleRows.map((row) => (
+                {rows.map((row) => (
                   <tr key={row.id} className="hover:bg-stone-50">
-                    {PATIENT_COLUMNS.map((col) => (
-                      <Fragment key={col.id}>{renderPatientCell(col.id, row)}</Fragment>
-                    ))}
+                    {visibleColumns.map((col) => renderPatientCell(col.id, row))}
                     <td className="sticky right-0 bg-white px-3 py-3 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                       <div className="flex justify-end gap-1">
                         <button
@@ -754,6 +874,29 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
                 ))}
               </tbody>
             </table>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 px-4 py-3 text-sm text-stone-600">
+              <span>
+                {count} patient{count === 1 ? '' : 's'} · page {page} of {totalPages}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  disabled={!hasPrevious || loading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  disabled={!hasNext || loading}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -1204,39 +1347,155 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
                       <th className="px-3 py-3">Title</th>
                       <th className="px-3 py-3">Remarks</th>
                       <th className="px-3 py-3">Files</th>
-                      {canWrite ? <th className="px-3 py-3 text-right">Actions</th> : null}
+                      <th className="px-3 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100">
-                    {docs.map((d) => (
-                      <tr key={d.id} className="hover:bg-stone-50">
-                        <td className="px-3 py-3 font-medium text-stone-900">{d.title || '—'}</td>
-                        <td className="px-3 py-3 text-stone-600">{d.remarks || '—'}</td>
-                        <td className="px-3 py-3 text-stone-600">
-                          {d.file_count ? `${d.file_count}` : '—'}
-                        </td>
-                        {canWrite ? (
+                    {docs.map((d) => {
+                      const file = primaryFile(d)
+                      const url = fileUrl(file)
+                      const image = Boolean(file && isImageFile(file))
+                      const title = d.title || d.name || 'Document'
+                      const fileCount = d.file_count || d.files?.length || 0
+                      return (
+                        <tr key={d.id} className="hover:bg-stone-50">
+                          <td className="px-3 py-3 font-medium text-stone-900">{title}</td>
+                          <td className="px-3 py-3 text-stone-600">
+                            {d.remarks || d.document_type || '—'}
+                          </td>
                           <td className="px-3 py-3">
-                            <div className="flex justify-end">
-                              <button
-                                type="button"
-                                className={`${btnGhost} text-rose-600 hover:bg-rose-50`}
-                                onClick={() => setDocDeleteTarget(d)}
-                                aria-label={`Delete ${d.title || 'document'}`}
-                              >
-                                <FiTrash2 className="h-3.5 w-3.5" />
-                              </button>
+                            <div className="flex items-center gap-2">
+                              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-50">
+                                {url && image ? (
+                                  <button
+                                    type="button"
+                                    className="h-full w-full"
+                                    onClick={() =>
+                                      setDocPreview({
+                                        url,
+                                        title,
+                                        name: fileNameOf(file),
+                                      })
+                                    }
+                                    aria-label={`Preview ${title}`}
+                                  >
+                                    <img
+                                      src={url}
+                                      alt=""
+                                      className="h-full w-full object-cover"
+                                    />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="flex h-full w-full items-center justify-center text-stone-300 disabled:cursor-default"
+                                    disabled={!url}
+                                    onClick={() => url && openUrl(url)}
+                                    aria-label={url ? `Open ${title}` : undefined}
+                                  >
+                                    <FiFileText className="h-5 w-5" aria-hidden />
+                                  </button>
+                                )}
+                              </div>
+                              <span className="text-stone-600">{fileCount || '—'}</span>
                             </div>
                           </td>
-                        ) : null}
-                      </tr>
-                    ))}
+                          <td className="px-3 py-3">
+                            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                              {url && image ? (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 text-sm font-medium text-accent-blue hover:underline"
+                                  onClick={() =>
+                                    setDocPreview({
+                                      url,
+                                      title,
+                                      name: fileNameOf(file),
+                                    })
+                                  }
+                                >
+                                  <FiZoomIn className="h-3.5 w-3.5" aria-hidden />
+                                  View large
+                                </button>
+                              ) : null}
+                              {url ? (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 text-sm font-medium text-accent-blue hover:underline"
+                                  onClick={() => downloadUrl(url, fileNameOf(file))}
+                                >
+                                  <FiDownload className="h-3.5 w-3.5" aria-hidden />
+                                  Download
+                                </button>
+                              ) : null}
+                              {url ? (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 text-sm font-medium text-accent-blue hover:underline"
+                                  onClick={() => openUrl(url)}
+                                >
+                                  <FiExternalLink className="h-3.5 w-3.5" aria-hidden />
+                                  Open file
+                                </button>
+                              ) : null}
+                              {!url ? (
+                                <span className="text-xs text-stone-400">No file URL</span>
+                              ) : null}
+                              {canWrite ? (
+                                <button
+                                  type="button"
+                                  className={`${btnGhost} text-rose-600 hover:bg-rose-50`}
+                                  onClick={() => setDocDeleteTarget(d)}
+                                  aria-label={`Delete ${title}`}
+                                >
+                                  <FiTrash2 className="h-3.5 w-3.5" aria-hidden />
+                                </button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
             )}
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(docPreview)}
+        title={docPreview?.title || 'Preview'}
+        onClose={() => setDocPreview(null)}
+        wide
+        footer={
+          <div className="flex justify-end gap-2">
+            {docPreview?.url ? (
+              <button
+                type="button"
+                className={btnSecondary}
+                onClick={() => downloadUrl(docPreview.url, docPreview.name)}
+              >
+                <FiDownload className="h-4 w-4" aria-hidden />
+                Download
+              </button>
+            ) : null}
+            <button type="button" className={btnPrimary} onClick={() => setDocPreview(null)}>
+              Close
+            </button>
+          </div>
+        }
+      >
+        {docPreview?.url ? (
+          <div className="overflow-hidden rounded-xl border border-stone-200 bg-stone-50">
+            <img
+              src={docPreview.url}
+              alt={docPreview.title || ''}
+              className="mx-auto max-h-[70vh] w-auto object-contain"
+            />
+          </div>
+        ) : null}
       </Modal>
 
       <ConfirmDialog
