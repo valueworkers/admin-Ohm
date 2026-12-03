@@ -247,6 +247,14 @@ export const NAV_ITEMS = [
             needsTenant: true,
             featureKey: 'customer_lobby',
           },
+          {
+            type: 'link',
+            to: '/ops/inventory-management',
+            title: 'Inventory Management',
+            icon: FiPackage,
+            needsTenant: true,
+            featureKey: 'inventory_management',
+          },
         ],
       },
       {

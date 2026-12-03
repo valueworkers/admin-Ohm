@@ -115,6 +115,7 @@ const flatFeatures = (extras = {}) => ({
   bookings: true,
   patients: true,
   customer_lobby: true,
+  inventory_management: true,
   invoices: true,
   payments: true,
   expenses: true,

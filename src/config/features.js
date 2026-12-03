@@ -77,6 +77,14 @@ export const FEATURE_CATALOG = [
     route: '/ops/customer-lobby',
   },
   {
+    key: 'inventory_management',
+    label: 'Inventory Management',
+    description: 'Stock and inventory for customers.',
+    group: 'Manage Customer',
+    core: true,
+    route: '/ops/inventory-management',
+  },
+  {
     key: 'leads',
     label: 'Leads',
     description: 'Sales leads and enquiry pipeline.',

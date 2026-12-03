@@ -20,39 +20,92 @@ const resolveStatus = (row = {}) => {
   return '—'
 }
 
-/** Normalize API tenant row for the admin table. */
-export const normalizeTenantRow = (row = {}) => ({
-  ...row,
-  id: row.id,
-  name: row.name || row.organization_name || '—',
-  schema_name: row.schema_name || '',
-  status: resolveStatus(row),
-  owner: row.owner ?? null,
-  modules: Array.isArray(row.modules) ? row.modules : [],
-  logo: row.logo || null,
-  contact_email: row.contact_email || '',
-  contact_phone: row.contact_phone || '',
-  timezone: row.timezone || '',
-  default_currency: row.default_currency || '',
-  tags: Array.isArray(row.tags)
-    ? row.tags.map(String).filter(Boolean)
-    : typeof row.tags === 'string' && row.tags
-      ? row.tags.split(',').map((t) => t.trim()).filter(Boolean)
-      : Array.isArray(row.tag)
-        ? row.tag.map(String).filter(Boolean)
-        : typeof row.tag === 'string' && row.tag
-          ? row.tag.split(',').map((t) => t.trim()).filter(Boolean)
-          : [],
-  domains: Array.isArray(row.domains) ? row.domains : [],
-  primary_domain: primaryDomain(row.domains),
-  subscriptions: Array.isArray(row.subscriptions) ? row.subscriptions : [],
-  created_at: row.created_at || null,
-  // aliases used by existing edit/view UI
-  owner_email: row.contact_email || '',
-  owner_phone: row.contact_phone || '',
-  phone: row.contact_phone || '',
-  slug: row.schema_name || '',
-})
+/** contact_emails: { primary, secondary, … } | string | null */
+const pickContactEmail = (row = {}) => {
+  const nested = row.contact_emails
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    const fromObj =
+      nested.primary || nested.secondary || nested.tertiary || nested.email || ''
+    if (fromObj) return String(fromObj).trim()
+  }
+  if (typeof nested === 'string' && nested.trim()) return nested.trim()
+  if (row.contact_email) return String(row.contact_email).trim()
+  const owners = Array.isArray(row.owners) ? row.owners : []
+  const ownerEmail = owners.find((o) => o?.email)?.email
+  if (ownerEmail) return String(ownerEmail).trim()
+  return ''
+}
+
+/** contact_phones: { primary, … } | string | null */
+const pickContactPhone = (row = {}) => {
+  const nested = row.contact_phones
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    const fromObj =
+      nested.primary || nested.secondary || nested.tertiary || nested.phone || ''
+    if (fromObj) return String(fromObj).trim()
+  }
+  if (typeof nested === 'string' && nested.trim()) return nested.trim()
+  if (row.contact_phone) return String(row.contact_phone).trim()
+  if (row.phone) return String(row.phone).trim()
+  return ''
+}
+
+const normalizeTags = (tags) => {
+  if (Array.isArray(tags)) return tags.map(String).filter(Boolean)
+  if (typeof tags === 'string' && tags) {
+    return tags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean)
+  }
+  return []
+}
+
+/** Normalize API tenant row for the admin table (platform + my/tenants). */
+export const normalizeTenantRow = (row = {}) => {
+  const contactEmail = pickContactEmail(row)
+  const contactPhone = pickContactPhone(row)
+  const owners = Array.isArray(row.owners) ? row.owners : []
+  const contactEmails =
+    row.contact_emails && typeof row.contact_emails === 'object' && !Array.isArray(row.contact_emails)
+      ? { ...row.contact_emails }
+      : contactEmail
+        ? { primary: contactEmail }
+        : {}
+  const contactPhones =
+    row.contact_phones && typeof row.contact_phones === 'object' && !Array.isArray(row.contact_phones)
+      ? { ...row.contact_phones }
+      : contactPhone
+        ? { primary: contactPhone }
+        : null
+
+  return {
+    ...row,
+    id: row.id,
+    name: row.name || row.organization_name || '—',
+    schema_name: row.schema_name || row.tenant_schema || row.slug || '',
+    status: resolveStatus(row),
+    owner: row.owner ?? owners[0] ?? null,
+    owners,
+    modules: Array.isArray(row.modules) ? row.modules : [],
+    logo: row.logo || null,
+    contact_emails: contactEmails,
+    contact_phones: contactPhones,
+    contact_email: contactEmail,
+    contact_phone: contactPhone,
+    timezone: row.timezone || '',
+    default_currency: row.default_currency || '',
+    tags: normalizeTags(row.tags ?? row.tag),
+    domains: Array.isArray(row.domains) ? row.domains : [],
+    primary_domain: primaryDomain(row.domains),
+    subscriptions: Array.isArray(row.subscriptions) ? row.subscriptions : [],
+    created_at: row.created_at || null,
+    owner_email: contactEmail || owners[0]?.email || '',
+    owner_phone: contactPhone,
+    phone: contactPhone,
+    slug: row.schema_name || row.tenant_schema || row.slug || '',
+  }
+}
 
 /** GET /api/platform/tenants/ — list all tenants (excluding public). */
 export const fetchTenants = async () => {

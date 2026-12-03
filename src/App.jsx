@@ -28,6 +28,7 @@ import InvoicesPage from './pages/InvoicesPage'
 import PaymentDetailPage from './pages/PaymentDetailPage'
 import PaymentsPage from './pages/PaymentsPage'
 import QuotationsPage from './pages/QuotationsPage'
+import InventoryManagementPage from './pages/InventoryManagementPage'
 import ResourcesPage from './pages/ResourcesPage'
 import Roles from './pages/Roles'
 import ServicesPage from './pages/ServicesPage'
@@ -122,6 +123,7 @@ const App = () => (
               <Route path="ops/customers" element={<PatientsPage />} />
               <Route path="ops/bookings" element={<BookingsPage />} />
               <Route path="ops/customer-lobby" element={<ModulePlaceholder />} />
+              <Route path="ops/inventory-management" element={<InventoryManagementPage />} />
               <Route path="ops/locations" element={<LocationsPage />} />
               <Route path="ops/packages" element={<PackagesPage />} />
               <Route path="ops/location-packages" element={<Navigate to="/ops/packages" replace />} />

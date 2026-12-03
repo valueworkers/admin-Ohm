@@ -63,6 +63,8 @@ const InvoiceDocumentPreview = ({
   received = 0,
   intraState = null,
   statusLabel = '',
+  showComplianceBadges = true,
+  electronicSignature = false,
 }) => {
   const owed = Math.max(0, Number(total) - Number(received || 0))
   const termsList = String(terms || '')
@@ -146,18 +148,20 @@ const InvoiceDocumentPreview = ({
           </div>
 
           <div className="w-[44%] max-w-[220px] shrink-0 text-right">
-            <div className="mb-1.5 flex items-center justify-end gap-2">
-              <img
-                src={MSME_BADGE}
-                alt="MSME"
-                className="h-11 w-11 bg-transparent object-contain"
-              />
-              <img
-                src={DUNS_BADGE}
-                alt="D-U-N-S Registered"
-                className="h-11 w-auto max-w-[96px] bg-transparent object-contain"
-              />
-            </div>
+            {showComplianceBadges ? (
+              <div className="mb-1.5 flex items-center justify-end gap-2">
+                <img
+                  src={MSME_BADGE}
+                  alt="MSME"
+                  className="h-11 w-11 bg-transparent object-contain"
+                />
+                <img
+                  src={DUNS_BADGE}
+                  alt="D-U-N-S Registered"
+                  className="h-11 w-auto max-w-[96px] bg-transparent object-contain"
+                />
+              </div>
+            ) : null}
             <p className="text-2xl font-bold uppercase tracking-wide text-brand-700">Tax invoice</p>
             {statusLabel ? (
               <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-stone-400">
@@ -357,11 +361,23 @@ const InvoiceDocumentPreview = ({
               )}
             </ol>
           </div>
-          <p className="shrink-0 pb-0.5 text-right text-stone-500">
-            For {sellerName}
-            <br />
-            Authorized signatory
-          </p>
+          {electronicSignature ? (
+            <p className="max-w-[220px] shrink-0 pb-0.5 text-right text-stone-500">
+              For {sellerName}
+              <br />
+              <span className="font-medium text-stone-700">
+                This invoice is electronically signed.
+              </span>
+              <br />
+              <span className="text-stone-400">No physical signature required.</span>
+            </p>
+          ) : (
+            <p className="shrink-0 pb-0.5 text-right text-stone-500">
+              For {sellerName}
+              <br />
+              Authorized signatory
+            </p>
+          )}
         </div>
 
         <div className="border-t border-stone-100 pt-3">
