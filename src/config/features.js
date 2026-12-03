@@ -55,10 +55,10 @@ export const FEATURE_CATALOG = [
   {
     key: 'bookings',
     label: 'Bookings',
-    description: 'Orders and care subscriptions.',
-    group: 'Manage Customer',
-    core: true,
-    route: '/ops/bookings',
+    description: 'Legacy permission key — use Operations → Booking (ops_booking).',
+    group: 'Operations',
+    core: false,
+    route: '',
   },
   {
     key: 'patients',
@@ -70,11 +70,11 @@ export const FEATURE_CATALOG = [
   },
   {
     key: 'customer_lobby',
-    label: 'Customer Lobby',
-    description: 'Customer onboarding lobby.',
-    group: 'Manage Customer',
+    label: 'Lobby',
+    description: 'Approve, hold, or reject secondary bookings in the operations lobby.',
+    group: 'Operations',
     core: true,
-    route: '/ops/customer-lobby',
+    route: '/ops/lobby',
   },
   {
     key: 'inventory_management',
@@ -199,10 +199,10 @@ export const FEATURE_CATALOG = [
   {
     key: 'booking',
     label: 'Booking',
-    description: 'Booking module (platform permission code).',
-    group: 'Manage Customer',
+    description: 'Legacy permission code — use ops_booking.',
+    group: 'Operations',
     core: false,
-    route: '/ops/bookings',
+    route: '',
   },
 ]
 
@@ -309,9 +309,18 @@ export const getFeaturesForRole = (features, role) => {
 
 export const featureByKey = (key) => FEATURE_CATALOG.find((f) => f.key === key) || null
 
-export const featureByRoute = (pathname) =>
-  FEATURE_CATALOG.find(
-    (f) => pathname === f.route || pathname.startsWith(`${f.route}/`)
-  ) || null
+/** Longest matching catalog route wins (avoids legacy keys stealing /ops/booking). */
+export const featureByRoute = (pathname) => {
+  const path = String(pathname || '')
+  let best = null
+  for (const f of FEATURE_CATALOG) {
+    const route = String(f.route || '').trim()
+    if (!route) continue
+    if (path === route || path.startsWith(`${route}/`)) {
+      if (!best || route.length > best.route.length) best = f
+    }
+  }
+  return best
+}
 
 export const FEATURE_GROUPS = [...new Set(FEATURE_CATALOG.map((f) => f.group))]

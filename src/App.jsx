@@ -8,7 +8,9 @@ import RequireSuperAdmin from './components/RequireSuperAdmin'
 import RequireTenantOwner from './components/RequireTenantOwner'
 import AttendanceMasterPage from './pages/AttendanceMasterPage'
 import AttendancePage from './pages/AttendancePage'
-import BookingsPage from './pages/BookingsPage'
+import OpsBookingPage from './pages/OpsBookingPage'
+import OpsLobbyPage from './pages/OpsLobbyPage'
+import PlatformBookingsPage from './pages/PlatformBookingsPage'
 import Dashboard from './pages/Dashboard'
 import EmployeesPage from './pages/EmployeesPage'
 import LocationsPage from './pages/LocationsPage'
@@ -91,8 +93,13 @@ const App = () => (
             <Route path="ops/quotations" element={<ByRole sa={<QuotationsPage />} tenant={<TenantQuotesPage />} />} />
             <Route
               path="ops/booking"
-              element={<BookingsPage eyebrow="Operations" />}
+              element={<ByRole sa={<PlatformBookingsPage />} tenant={<OpsBookingPage />} />}
             />
+            <Route
+              path="ops/lobby"
+              element={<ByRole sa={<Navigate to="/ops/booking" replace />} tenant={<OpsLobbyPage />} />}
+            />
+            <Route path="ops/customer-lobby" element={<Navigate to="/ops/lobby" replace />} />
             <Route path="ops/invoices/new" element={<SuperOnly to="/ops/invoices"><InvoiceCreatePage /></SuperOnly>} />
             <Route path="ops/invoices/:invoiceId/edit" element={<SuperOnly to="/ops/invoices"><InvoiceCreatePage /></SuperOnly>} />
             <Route path="ops/invoices/:invoiceId" element={<SuperOnly to="/ops/invoices"><InvoiceDetailPage /></SuperOnly>} />
@@ -121,8 +128,7 @@ const App = () => (
               <Route path="ops/staff/payouts" element={<StaffPayoutsPage />} />
               <Route path="ops/staff/for-hire" element={<StaffForHirePage />} />
               <Route path="ops/customers" element={<PatientsPage />} />
-              <Route path="ops/bookings" element={<BookingsPage />} />
-              <Route path="ops/customer-lobby" element={<ModulePlaceholder />} />
+              <Route path="ops/bookings" element={<Navigate to="/ops/booking" replace />} />
               <Route path="ops/inventory-management" element={<InventoryManagementPage />} />
               <Route path="ops/locations" element={<LocationsPage />} />
               <Route path="ops/packages" element={<PackagesPage />} />

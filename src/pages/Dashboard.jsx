@@ -93,7 +93,7 @@ const Dashboard = () => {
 
         <div className="sc-stagger grid gap-2 md:grid-cols-3">
           <QuickLink to="/ops/venues" icon={FiMapPin} title="Venues" hint="Locations for this organization" />
-          <QuickLink to="/ops/bookings" icon={FiCalendar} title="Bookings" hint="Orders and schedules" />
+          <QuickLink to="/ops/booking" icon={FiCalendar} title="Booking" hint="Orders and schedules" />
           <QuickLink to="/ops/customers" icon={FiUsers} title="Customers" hint="Patient / customer master" />
         </div>
       </div>

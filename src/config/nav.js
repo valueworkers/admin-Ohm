@@ -233,22 +233,6 @@ export const NAV_ITEMS = [
           },
           {
             type: 'link',
-            to: '/ops/bookings',
-            title: 'Booking',
-            icon: FiCalendar,
-            needsTenant: true,
-            featureKey: 'bookings',
-          },
-          {
-            type: 'link',
-            to: '/ops/customer-lobby',
-            title: 'Lobby',
-            icon: FiInbox,
-            needsTenant: true,
-            featureKey: 'customer_lobby',
-          },
-          {
-            type: 'link',
             to: '/ops/inventory-management',
             title: 'Inventory Management',
             icon: FiPackage,
@@ -298,6 +282,15 @@ export const NAV_ITEMS = [
             icon: FiCalendar,
             needsTenant: true,
             featureKey: 'ops_booking',
+            ownerOnly: true,
+          },
+          {
+            type: 'link',
+            to: '/ops/lobby',
+            title: 'Lobby',
+            icon: FiInbox,
+            needsTenant: true,
+            featureKey: 'customer_lobby',
             ownerOnly: true,
           },
           {

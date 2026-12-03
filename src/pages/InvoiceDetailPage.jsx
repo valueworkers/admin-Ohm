@@ -431,7 +431,7 @@ const DueInvoiceView = ({ record, canWrite, status, setStatus }) => {
             <button
               type="button"
               className="text-sm font-medium text-brand-800 hover:underline"
-              onClick={() => navigate('/ops/bookings')}
+              onClick={() => navigate('/ops/booking')}
             >
               Open bookings
             </button>

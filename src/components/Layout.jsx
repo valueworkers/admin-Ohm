@@ -95,7 +95,15 @@ const loadOpenGroups = () => {
 }
 
 /** Platform Operations — no tenant switcher. Everything else under /ops is Tenant Info. */
-const PLATFORM_OPS_PATHS = ['/ops/leads', '/ops/quotations', '/ops/invoices', '/ops/payments']
+const PLATFORM_OPS_PATHS = [
+  '/ops/leads',
+  '/ops/quotations',
+  '/ops/booking',
+  '/ops/lobby',
+  '/ops/invoices',
+  '/ops/payments',
+  '/ops/expenses',
+]
 
 const isTenantInfoPath = (pathname) => {
   if (!pathname.startsWith('/ops/')) return false
