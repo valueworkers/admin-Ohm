@@ -13,6 +13,11 @@ import StatusBanner from '../components/ui/StatusBanner'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
 import { getAuthUser, persistAuthSession } from '../utils/auth'
 import { apiErrorMessage } from '../utils/errors'
+import {
+  rememberTenantSlug,
+  resolveRolesTenantSlug,
+  slugFromTenantRow,
+} from '../utils/tenantHeader'
 import { saveStoredTenants, setSelectedTenantId } from '../utils/tenants'
 import {
   btnGhost,
@@ -113,11 +118,16 @@ const MyTenants = () => {
   const [saving, setSaving] = useState(false)
   const [activatingId, setActivatingId] = useState(null)
 
+  // Login tenant_schema (e.g. vaishnavi_medicare) → X-Tenant for my/tenants
+  const tenantSlug = resolveRolesTenantSlug()
+
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const list = await fetchMyTenants()
+      const slug = resolveRolesTenantSlug()
+      if (slug) rememberTenantSlug(slug)
+      const list = await fetchMyTenants(slug || undefined)
       saveStoredTenants(list)
       setRows(list)
     } catch (err) {
@@ -136,7 +146,8 @@ const MyTenants = () => {
     setStatus({ type: '', message: '' })
     setSaving(true)
     try {
-      const detail = await fetchMyTenantById(row.id)
+      const slug = slugFromTenantRow(row) || tenantSlug
+      const detail = await fetchMyTenantById(row.id, slug || undefined)
       setEditTarget(detail)
       setEditForm(toEditForm(detail))
     } catch (err) {
@@ -265,7 +276,8 @@ const MyTenants = () => {
           }))
           .filter((s) => s.plan || s.status || s.starts_at || s.ends_at),
       }
-      const updated = await updateMyTenant(editTarget.id, payload)
+      const slug = slugFromTenantRow(editTarget) || tenantSlug
+      const updated = await updateMyTenant(editTarget.id, payload, slug || undefined)
       setRows((prev) =>
         prev.map((r) => (String(r.id) === String(editTarget.id) ? { ...r, ...updated } : r)),
       )
@@ -287,17 +299,19 @@ const MyTenants = () => {
     setActivatingId(row.id)
     setStatus({ type: '', message: '' })
     try {
-      await activateMyTenant(row.id)
+      const slug = slugFromTenantRow(row) || tenantSlug
+      await activateMyTenant(row.id, slug || undefined)
+      if (slug) rememberTenantSlug(slug)
       await load()
       setSelectedTenantId(row.id)
       const user = getAuthUser()
       if (user) {
-        const slug = row.schema_name || row.slug || ''
         persistAuthSession({
           user: {
             ...user,
             tenant_id: row.id,
             tenant_slug: slug,
+            tenant_schema: slug,
             schema_name: slug,
             organization_name: row.name || user.organization_name || '',
           },
@@ -328,7 +342,11 @@ const MyTenants = () => {
       <PageHeader
         eyebrow="Your organization"
         title="My tenants"
-        description="View, edit, and activate tenants linked to your owner account."
+        description={
+          tenantSlug
+            ? `Platform → My tenants for ${tenantSlug} (X-Tenant required).`
+            : 'View, edit, and activate tenants linked to your owner account.'
+        }
         actions={
           <button type="button" className={btnGhost} onClick={load} disabled={loading}>
             <FiRefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden />
@@ -336,6 +354,15 @@ const MyTenants = () => {
           </button>
         }
       />
+
+      {!tenantSlug ? (
+        <StatusBanner
+          type="warning"
+          message="Sign in again so tenant_schema can be stored as X-Tenant."
+        />
+      ) : (
+        <StatusBanner type="info" message={`X-Tenant: ${tenantSlug}`} />
+      )}
 
       {status.message ? <StatusBanner type={status.type} message={status.message} /> : null}
 

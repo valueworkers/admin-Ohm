@@ -26,19 +26,6 @@ const setHeader = (headers, key, value) => {
   else headers[key] = value
 }
 
-const isRolesApiRequest = (config) => {
-  const url = String(config?.url || '')
-  // Accounts → Groups/Permissions (/api/auth/groups|permissions). SA omits X-Tenant.
-  return (
-    url.includes('api/roles') ||
-    url.includes('api/role-assignments') ||
-    url.includes('api/auth/groups') ||
-    url.includes('api/groups') ||
-    url.includes('api/auth/permissions') ||
-    url.includes('api/permissions')
-  )
-}
-
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('access_token')
   if (token) {
@@ -46,14 +33,25 @@ api.interceptors.request.use((config) => {
   }
   setHeader(config.headers, 'Accept', 'application/json')
 
-  // X-Tenant: explicit config.xTenant (settings), or roles APIs for Tenant Admin only.
+  // X-Tenant:
+  // - Never on login / OTP / password-reset (auth is public-schema).
+  // - Super Admin / Super User: omit unless page sets config.xTenant.
+  // - Tenant Admin / Owner: send login tenant_schema (or selected/stored slug).
   clearHeader(config.headers, 'X-Tenant')
-  const explicitTenant = String(config.xTenant || '').trim()
-  if (explicitTenant) {
-    setHeader(config.headers, 'X-Tenant', explicitTenant)
-  } else if (isRolesApiRequest(config) && !isSuperAdminSession()) {
-    const slug = resolveRolesTenantSlug()
-    if (slug) setHeader(config.headers, 'X-Tenant', slug)
+  const url = String(config.url || '')
+  const isAuthBootstrap =
+    url.includes('auth/login') ||
+    url.includes('auth/request-otp') ||
+    url.includes('auth/otp') ||
+    url.includes('auth/password-reset')
+  if (!isAuthBootstrap) {
+    const explicitTenant = String(config.xTenant || '').trim()
+    if (explicitTenant) {
+      setHeader(config.headers, 'X-Tenant', explicitTenant)
+    } else if (!isSuperAdminSession()) {
+      const slug = resolveRolesTenantSlug()
+      if (slug) setHeader(config.headers, 'X-Tenant', slug)
+    }
   }
 
   if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
@@ -74,7 +72,6 @@ const errorText = (error) => {
 const isAuthFailure = (error) => {
   const status = error?.response?.status
   const text = errorText(error).toLowerCase()
-  // Only token / auth failures — not generic 403/404 or business errors.
   if (status === 401) return true
   if (text.includes('given token not valid for any token type')) return true
   if (text.includes('token not valid') || text.includes('token is invalid')) return true
@@ -114,7 +111,6 @@ const forceLogoutToLogin = () => {
 
 const isSessionSafeUrl = (url) => {
   const u = String(url || '')
-  // These may 401/403 for missing/wrong X-Tenant or permissions — keep session, show page error.
   return (
     u.includes('api/roles') ||
     u.includes('api/role-assignments') ||
@@ -125,7 +121,9 @@ const isSessionSafeUrl = (url) => {
     u.includes('api/settings/') ||
     u.includes('api/auth/settings/') ||
     u.includes('api/catalog/') ||
-    u.includes('api/billing/')
+    u.includes('api/billing/') ||
+    u.includes('api/platform/my/tenants') ||
+    u.includes('api/auth/staff-for-hire')
   )
 }
 
@@ -143,7 +141,7 @@ api.interceptors.response.use(
       forceLogoutToLogin()
     }
     return Promise.reject(error)
-  }
+  },
 )
 
 export default api

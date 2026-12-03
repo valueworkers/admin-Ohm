@@ -84,8 +84,10 @@ export const buildStaffForHireBody = (form = {}) => {
   }
 }
 
+const BASE = 'api/auth/staff-for-hire'
+
 export const fetchStaffForHire = async (tenantSlug, params = {}) => {
-  const { data } = await api.get('api/staff-for-hire/', {
+  const { data } = await api.get(`${BASE}/`, {
     ...tenantOpts(tenantSlug),
     params: cleanParams({
       page: params.page || 1,
@@ -108,16 +110,13 @@ export const fetchStaffForHire = async (tenantSlug, params = {}) => {
 
 export const fetchStaffForHireDetail = async (tenantSlug, id) => {
   const listingId = requireId(id, 'Staff for hire')
-  const { data } = await api.get(
-    `api/staff-for-hire/${listingId}/`,
-    tenantOpts(tenantSlug),
-  )
+  const { data } = await api.get(`${BASE}/${listingId}/`, tenantOpts(tenantSlug))
   return normalizeStaffForHire(unwrap(data))
 }
 
 export const createStaffForHire = async (tenantSlug, form) => {
   const { data } = await api.post(
-    'api/staff-for-hire/',
+    `${BASE}/`,
     buildStaffForHireBody(form),
     tenantOpts(tenantSlug),
   )
@@ -131,8 +130,19 @@ export const updateStaffForHire = async (tenantSlug, id, form) => {
       ? { is_available: Boolean(form.is_available) }
       : buildStaffForHireBody(form)
   const { data } = await api.patch(
-    `api/staff-for-hire/${listingId}/`,
+    `${BASE}/${listingId}/`,
     body,
+    tenantOpts(tenantSlug),
+  )
+  return normalizeStaffForHire(unwrap(data))
+}
+
+/** PUT /api/auth/staff-for-hire/{id}/ — full replace */
+export const replaceStaffForHire = async (tenantSlug, id, form) => {
+  const listingId = requireId(id, 'Staff for hire')
+  const { data } = await api.put(
+    `${BASE}/${listingId}/`,
+    buildStaffForHireBody(form),
     tenantOpts(tenantSlug),
   )
   return normalizeStaffForHire(unwrap(data))
@@ -140,5 +150,5 @@ export const updateStaffForHire = async (tenantSlug, id, form) => {
 
 export const deleteStaffForHire = async (tenantSlug, id) => {
   const listingId = requireId(id, 'Staff for hire')
-  await api.delete(`api/staff-for-hire/${listingId}/`, tenantOpts(tenantSlug))
+  await api.delete(`${BASE}/${listingId}/`, tenantOpts(tenantSlug))
 }

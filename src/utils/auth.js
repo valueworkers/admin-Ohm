@@ -6,8 +6,20 @@ import {
   getTenant,
 } from '../store/platformStore'
 import { apiErrorMessage } from './errors'
-import { SUPER_ADMIN_ROLE_KEYS } from './tenantHeader'
+import {
+  clearRememberedTenantSlug,
+  rememberTenantSlug,
+  SUPER_ADMIN_ROLE_KEYS,
+} from './tenantHeader'
 import { setSelectedTenantId } from './tenants'
+
+const TENANT_ROLE_KEYS = new Set([
+  'TENANT_OWNER',
+  'TENANT_ADMIN',
+  'OPS_ADMIN',
+  'OWNER',
+  'VSRE_OWNER',
+])
 
 /** Demo OTP for sign-in / password reset (no SMS/email backend). */
 export const DEMO_OTP = '123456'
@@ -50,14 +62,18 @@ export const getUserType = (userOrType) => {
 }
 
 export const isSuperAdmin = (userOrType) => {
-  if (SUPER_ADMIN_ROLE_KEYS.has(getUserType(userOrType))) return true
+  // Prefer primary_role / role label — API sometimes leaves user_type as TENANT_OWNER
+  // while primary_role is "Super Admin" / "Super User".
   if (userOrType && typeof userOrType === 'object') {
     const role = normalizeRoleKey(
-      userOrType.primary_role || userOrType.role || userOrType.role_label
+      userOrType.primary_role || userOrType.role || userOrType.role_label,
     )
-    return SUPER_ADMIN_ROLE_KEYS.has(role)
+    if (SUPER_ADMIN_ROLE_KEYS.has(role) && !TENANT_ROLE_KEYS.has(role)) return true
+    if (TENANT_ROLE_KEYS.has(role)) return false
   }
-  return false
+  const t = getUserType(userOrType)
+  if (TENANT_ROLE_KEYS.has(t)) return false
+  return SUPER_ADMIN_ROLE_KEYS.has(t)
 }
 
 export const isTenantOwner = (userOrType) => {
@@ -98,6 +114,11 @@ export const persistAuthSession = ({ user, tokens } = {}) => {
   if (user) {
     localStorage.setItem('authUser', JSON.stringify(user))
     localStorage.setItem('user_type', user.user_type || '')
+    if (isSuperAdmin(user)) {
+      clearRememberedTenantSlug()
+    } else if (user.tenant_slug || user.tenant_schema || user.schema_name) {
+      rememberTenantSlug(user.tenant_slug || user.tenant_schema || user.schema_name)
+    }
   }
   if (tokens?.access) {
     localStorage.setItem('access_token', tokens.access)
@@ -108,7 +129,7 @@ export const persistAuthSession = ({ user, tokens } = {}) => {
   if (tokens?.access || tokens?.refresh) {
     localStorage.setItem(
       'authTokens',
-      JSON.stringify({ access: tokens.access || '', refresh: tokens.refresh || '' })
+      JSON.stringify({ access: tokens.access || '', refresh: tokens.refresh || '' }),
     )
   }
   window.dispatchEvent(new Event('auth-changed'))
@@ -177,11 +198,24 @@ const sessionFromApiUser = (apiUser, data = {}, usernameFallback = '') => {
   const roleDisplay = String(
     apiUser.primary_role || apiUser.role || apiUser.role_label || ''
   ).trim()
-  const userType = normalizeApiUserType(
-    apiUser.user_type || apiUser.userType || apiUser.primary_role || apiUser.role
-  )
-  const schemaName =
-    data.schema_name || apiUser.schema_name || apiUser.tenant_slug || ''
+  const roleKey = normalizeRoleKey(roleDisplay)
+  // Prefer primary_role for platform admins (Super Admin / Super User).
+  const userType = SUPER_ADMIN_ROLE_KEYS.has(roleKey)
+    ? USER_TYPES.SUPER_ADMIN
+    : normalizeApiUserType(
+        apiUser.user_type || apiUser.userType || apiUser.primary_role || apiUser.role,
+      )
+  // Prefer tenant_schema from login (JWT schema is often "public" for tenant admins).
+  const schemaName = String(
+    data.tenant_schema ||
+      data.tenantSchema ||
+      apiUser.tenant_schema ||
+      data.schema_name ||
+      apiUser.schema_name ||
+      apiUser.tenant_slug ||
+      '',
+  ).trim()
+  const currentSchema = String(data.current_schema || data.currentSchema || '').trim()
   const base = {
     id: apiUser.id ?? apiUser.pk ?? (usernameFallback || 'api-user'),
     email: apiUser.email || apiUser.username || usernameFallback || '',
@@ -197,6 +231,8 @@ const sessionFromApiUser = (apiUser, data = {}, usernameFallback = '') => {
     role: roleDisplay || null,
     schema_name: schemaName || '',
     tenant_slug: schemaName || '',
+    tenant_schema: schemaName || '',
+    current_schema: currentSchema || '',
     user_type: userType || USER_TYPES.TENANT_OWNER,
     organization_name:
       apiUser.organization_name ||
@@ -207,15 +243,20 @@ const sessionFromApiUser = (apiUser, data = {}, usernameFallback = '') => {
       '',
     tenant_id: apiUser.tenant_id || apiUser.organization_id || data.tenant_id || null,
   }
-  if (isSuperAdmin(base.user_type)) {
+  // Use full user (primary_role) — not user_type alone — so Super User / Super Admin stick.
+  if (isSuperAdmin(base)) {
     return {
       ...base,
       user_type: USER_TYPES.SUPER_ADMIN,
       role: roleDisplay || 'Super Admin',
+      primary_role: roleDisplay || 'Super Admin',
       first_name: base.first_name || 'Super',
       last_name: base.last_name || 'Admin',
       tenant_id: null,
       organization_name: '',
+      tenant_schema: '',
+      tenant_slug: '',
+      schema_name: '',
     }
   }
   const tenantRole = normalizeTenantRole(apiUser.tenant_role || apiUser.role_label)
@@ -265,6 +306,13 @@ const finishApiLogin = (data, usernameFallback = '') => {
     setSelectedTenantId(sessionUser.tenant_id)
   }
 
+  // Tenant Admin: remember login tenant_schema. Super Admin / Super User: never.
+  if (isSuperAdmin(sessionUser)) {
+    clearRememberedTenantSlug()
+  } else if (sessionUser.tenant_slug || sessionUser.tenant_schema) {
+    rememberTenantSlug(sessionUser.tenant_slug || sessionUser.tenant_schema)
+  }
+
   persistAuthSession({
     user: sessionUser,
     tokens: { access: tokens.access, refresh: tokens.refresh },
@@ -296,47 +344,20 @@ const loginApiError = (error, fallback) => {
   return { ok: false, error: apiErrorMessage(error, fallback) }
 }
 
-const loginRequestOpts = (tenantSlug) => {
-  const slug = String(tenantSlug || '').trim()
-  // Root / platform admin: omit X-Tenant. Tenant workspace: send slug in header.
-  return slug ? { xTenant: slug } : {}
-}
-
-const withLoginSlug = (result, tenantSlug) => {
-  if (!result?.ok) return result
-  const slug = String(tenantSlug || '').trim()
-  if (!slug || !result.user) return result
-  const user = {
-    ...result.user,
-    tenant_slug: result.user.tenant_slug || slug,
-    schema_name: result.user.schema_name || slug,
-  }
-  try {
-    localStorage.setItem('authUser', JSON.stringify(user))
-  } catch {
-    // ignore
-  }
-  return { ...result, user }
-}
-
 /**
  * Live admin login — POST /api/auth/login/
  * Body: { username, method: "password", password }
- * Optional X-Tenant header when Workspace Name is provided.
+ * Never sends X-Tenant (tenant_schema comes back in the response).
  */
-export const loginWithPasswordApi = async (username, password, tenantSlug = '') => {
+export const loginWithPasswordApi = async (username, password) => {
   const user = String(username || '').trim()
   try {
-    const { data } = await api.post(
-      'api/auth/login/',
-      {
-        username: user,
-        method: 'password',
-        password,
-      },
-      loginRequestOpts(tenantSlug),
-    )
-    return withLoginSlug(finishApiLogin(data, user), tenantSlug)
+    const { data } = await api.post('api/auth/login/', {
+      username: user,
+      method: 'password',
+      password,
+    })
+    return finishApiLogin(data, user)
   } catch (error) {
     return loginApiError(error, 'Login failed. Please try again.')
   }
@@ -345,18 +366,14 @@ export const loginWithPasswordApi = async (username, password, tenantSlug = '') 
 /**
  * Step 1 — request OTP for login.
  * POST /api/auth/request-otp/  { username, purpose: "login" }
- * Optional X-Tenant header when Workspace Name is provided.
+ * Never sends X-Tenant.
  */
-export const sendLoginOtpApi = async (username, tenantSlug = '') => {
+export const sendLoginOtpApi = async (username) => {
   try {
-    const { data } = await api.post(
-      'api/auth/request-otp/',
-      {
-        username: String(username || '').trim(),
-        purpose: 'login',
-      },
-      loginRequestOpts(tenantSlug),
-    )
+    const { data } = await api.post('api/auth/request-otp/', {
+      username: String(username || '').trim(),
+      purpose: 'login',
+    })
     const payload = data?.data || data || {}
     const message =
       payload.message ||
@@ -371,21 +388,17 @@ export const sendLoginOtpApi = async (username, tenantSlug = '') => {
 /**
  * Step 2 — verify OTP and sign in.
  * POST /api/auth/login/  { username, method: "otp", otp }
- * Optional X-Tenant header when Workspace Name is provided.
+ * Never sends X-Tenant.
  */
-export const loginWithOtpApi = async (username, otp, tenantSlug = '') => {
+export const loginWithOtpApi = async (username, otp) => {
   const user = String(username || '').trim()
   try {
-    const { data } = await api.post(
-      'api/auth/login/',
-      {
-        username: user,
-        method: 'otp',
-        otp: String(otp || '').trim(),
-      },
-      loginRequestOpts(tenantSlug),
-    )
-    return withLoginSlug(finishApiLogin(data, user), tenantSlug)
+    const { data } = await api.post('api/auth/login/', {
+      username: user,
+      method: 'otp',
+      otp: String(otp || '').trim(),
+    })
+    return finishApiLogin(data, user)
   } catch (error) {
     return loginApiError(error, 'OTP login failed. Please try again.')
   }
@@ -398,6 +411,7 @@ export const clearAuthSession = () => {
   localStorage.removeItem('authUser')
   localStorage.removeItem('user_type')
   localStorage.removeItem('selected_tenant_id')
+  clearRememberedTenantSlug()
   window.dispatchEvent(new Event('auth-changed'))
 }
 

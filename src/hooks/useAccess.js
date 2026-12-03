@@ -42,16 +42,25 @@ export const useAccess = () => {
   const superAdmin = isSuperAdmin(user)
 
   useEffect(() => {
-    // Heal stale sessions where role is Super Admin but user_type was wrong (once).
+    // Heal stale sessions where role is Super Admin / Super User but user_type was wrong.
     if (!user || !superAdmin) return
-    if (String(user.user_type || '').toUpperCase().replace(/[\s-]+/g, '_') === 'SUPER_ADMIN') {
-      return
-    }
+    const typeKey = String(user.user_type || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]+/g, '_')
+    if (typeKey === 'SUPER_ADMIN' && !user.tenant_id && !user.tenant_schema) return
     try {
-      const healed = { ...user, user_type: 'SUPER_ADMIN', tenant_id: null, organization_name: '' }
+      const healed = {
+        ...user,
+        user_type: 'SUPER_ADMIN',
+        tenant_id: null,
+        organization_name: '',
+        tenant_schema: '',
+        tenant_slug: '',
+        schema_name: '',
+      }
       localStorage.setItem('authUser', JSON.stringify(healed))
       localStorage.setItem('user_type', 'SUPER_ADMIN')
-      // Defer event so we don't re-enter effects in the same tick
       window.setTimeout(() => window.dispatchEvent(new Event('auth-changed')), 0)
     } catch {
       // ignore
