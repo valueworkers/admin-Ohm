@@ -128,7 +128,7 @@ const HeaderFilter = ({
         ? createPortal(
             <div
               ref={menuRef}
-              className="fixed z-[120] max-h-56 min-w-[160px] overflow-y-auto rounded-lg border border-stone-200 bg-white py-1 shadow-lg"
+              className="fixed z-120 max-h-56 min-w-[160px] overflow-y-auto rounded-lg border border-stone-200 bg-white py-1 shadow-lg"
               style={{ top: pos.top, left: pos.left }}
               role="listbox"
             >
