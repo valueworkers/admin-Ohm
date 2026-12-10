@@ -35,12 +35,24 @@ const num = (v) => {
 
 export const normalizeEmployeePayroll = (row = {}) => {
   const fullName = [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ')
-  const active =
-    typeof row.is_active === 'boolean'
-      ? row.is_active
-      : row.is_active == null
-        ? null
-        : Boolean(row.is_active)
+  const terminated =
+    Boolean(row.is_terminated) ||
+    Boolean(row.employee_profile?.is_terminated) ||
+    String(row.status || row.employment_status || '')
+      .toLowerCase()
+      .includes('terminat')
+  const rawActive = row.is_active ?? row.active ?? row.employee_profile?.is_active
+  let active = true
+  if (terminated) {
+    active = false
+  } else if (typeof rawActive === 'boolean') {
+    active = rawActive
+  } else if (rawActive == null || rawActive === '') {
+    active = true
+  } else {
+    const s = String(rawActive).trim().toLowerCase()
+    active = !(s === 'false' || s === '0' || s === 'inactive' || s === 'no')
+  }
   return {
     id: String(row.id ?? ''),
     name: fullName || row.name || 'Employee',
@@ -48,8 +60,16 @@ export const normalizeEmployeePayroll = (row = {}) => {
     email: String(row.email || ''),
     mobile: String(row.phone_number || row.mobile_number || row.phone || ''),
     isActive: active,
-    category: String(row.employee_category || row.employee_profile?.category || ''),
-    vendorName: String(row.vendor_name || ''),
+    isTerminated: terminated,
+    category: String(
+      row.employee_category ||
+        row.employee_profile?.category ||
+        row.category ||
+        '',
+    ),
+    vendorName: String(
+      row.vendor_name || row.employee_profile?.vendor_name || '',
+    ),
     basicSalary: num(row.basic_salary),
     pfAmount: num(row.pf_amount),
     esiAmount: num(row.esi_amount),
@@ -119,36 +139,103 @@ export const normalizeSalaryReport = (row = {}) => {
   }
 }
 
+const matchesPayrollStatus = (row, isActive) => {
+  if (isActive === true) return row.isActive !== false && !row.isTerminated
+  if (isActive === false) return row.isActive === false || row.isTerminated
+  return true
+}
+
+const matchesPayrollCategory = (row, category) => {
+  if (!category) return true
+  return String(row.category || '').toUpperCase() === String(category).toUpperCase()
+}
+
+/** List endpoint has no documented is_active filter — fetch pages then filter locally. */
+const fetchAllEmployeePayrollPages = async (tenantSlug, params = {}) => {
+  const pageSize = 100
+  const collected = []
+  let page = 1
+  let guard = 0
+  while (guard < 40) {
+    guard += 1
+    const { data } = await api.get('api/payroll/employee-payroll/', {
+      ...tenantOpts(tenantSlug),
+      params: cleanParams({
+        page,
+        page_size: pageSize,
+        search: params.search,
+        q: params.search,
+        ordering: params.ordering,
+        // send in case backend supports it later; OAS does not document it
+        is_active:
+          params.isActive === true || params.isActive === 'true'
+            ? 'true'
+            : params.isActive === false || params.isActive === 'false'
+              ? 'false'
+              : undefined,
+        category: params.category,
+        employee_profile__category: params.category,
+      }),
+    })
+    const batch = asList(data).map(normalizeEmployeePayroll).filter((r) => r.id)
+    collected.push(...batch)
+    if (!data?.next || batch.length === 0) break
+    page += 1
+  }
+  return collected
+}
+
 export const fetchEmployeePayroll = async (tenantSlug, params = {}) => {
-  const isActive =
+  const wantActive =
     params.isActive === true || params.isActive === 'true'
       ? true
       : params.isActive === false || params.isActive === 'false'
         ? false
         : undefined
+  const page = Number(params.page) || 1
+  const pageSize = Number(params.pageSize) || 20
+  const needsLocalFilter = wantActive !== undefined || Boolean(params.category)
+
+  // Status/category are not reliable on the API — load + filter, then paginate locally.
+  if (needsLocalFilter) {
+    const all = await fetchAllEmployeePayrollPages(tenantSlug, params)
+    const filtered = all.filter(
+      (r) => matchesPayrollStatus(r, wantActive) && matchesPayrollCategory(r, params.category),
+    )
+    const start = (page - 1) * pageSize
+    const results = filtered.slice(start, start + pageSize)
+    const count = filtered.length
+    return {
+      results,
+      count,
+      next: start + pageSize < count ? 'local' : null,
+      previous: page > 1 ? 'local' : null,
+      page,
+      totalPages: Math.max(1, Math.ceil(count / pageSize) || 1),
+    }
+  }
+
   const { data } = await api.get('api/payroll/employee-payroll/', {
     ...tenantOpts(tenantSlug),
     params: cleanParams({
-      page: params.page || 1,
-      page_size: params.pageSize || 20,
+      page,
+      page_size: pageSize,
       search: params.search,
       q: params.search,
       ordering: params.ordering,
-      is_active: isActive,
-      category: params.category,
     }),
   })
-  let results = asList(data).map(normalizeEmployeePayroll).filter((r) => r.id)
-  // Enforce status locally if API ignores is_active.
-  if (isActive === true) results = results.filter((r) => r.isActive !== false)
-  if (isActive === false) results = results.filter((r) => r.isActive === false)
+  const results = asList(data).map(normalizeEmployeePayroll).filter((r) => r.id)
+  const count = Number(data?.count)
   return {
     results,
-    count: data?.count ?? results.length,
+    count: Number.isFinite(count) ? count : results.length,
     next: data?.next || null,
     previous: data?.previous || null,
-    page: data?.current_page ?? params.page ?? 1,
-    totalPages: data?.total_pages ?? null,
+    page: data?.current_page ?? page,
+    totalPages:
+      data?.total_pages ??
+      Math.max(1, Math.ceil((Number.isFinite(count) ? count : results.length) / pageSize)),
   }
 }
 
@@ -169,23 +256,36 @@ export const fetchSalaryStructures = async (tenantSlug, { userId } = {}) => {
   return asList(data).map(normalizeSalaryStructure).filter((r) => r.id)
 }
 
-export const createSalaryStructure = async (tenantSlug, payload) => {
-  const { data } = await api.post(
-    'api/payroll/salary-structures/',
-    payload,
-    {
-      ...tenantOpts(tenantSlug),
-      params: cleanParams({ user_id: payload.user }),
-    },
-  )
+export const createSalaryStructure = async (tenantSlug, payload, { userId } = {}) => {
+  const body = {
+    salary_type: payload.salary_type,
+    change_type: payload.change_type,
+    pf_amount: payload.pf_amount,
+    esi_amount: payload.esi_amount,
+    amount: payload.amount,
+    effective_from: payload.effective_from,
+  }
+  const uid = userId || payload.user
+  const { data } = await api.post('api/payroll/salary-structures/', body, {
+    ...tenantOpts(tenantSlug),
+    params: cleanParams({ user_id: uid }),
+  })
   return normalizeSalaryStructure(unwrap(data))
 }
 
 export const updateSalaryStructure = async (tenantSlug, structureId, payload) => {
   const id = requireId(structureId, 'Salary structure')
+  const body = {
+    salary_type: payload.salary_type,
+    change_type: payload.change_type,
+    pf_amount: payload.pf_amount,
+    esi_amount: payload.esi_amount,
+    amount: payload.amount,
+    effective_from: payload.effective_from,
+  }
   const { data } = await api.patch(
     `api/payroll/salary-structures/${id}/`,
-    payload,
+    body,
     tenantOpts(tenantSlug),
   )
   return normalizeSalaryStructure(unwrap(data))
@@ -206,6 +306,7 @@ export const refreshSalaryReports = async (tenantSlug, userId) => {
   return unwrap(data)
 }
 
+/** GET /api/payroll/reports/?user_id= — payroll / payout history for an employee. */
 export const fetchSalaryReports = async (tenantSlug, params = {}) => {
   const { data } = await api.get('api/payroll/reports/', {
     ...tenantOpts(tenantSlug),
@@ -214,25 +315,16 @@ export const fetchSalaryReports = async (tenantSlug, params = {}) => {
       start_date: params.startDate,
       end_date: params.endDate,
       is_finalized: params.isFinalized,
+      ordering: params.ordering,
     }),
   })
   return asList(data).map(normalizeSalaryReport).filter((r) => r.id || r.monthKey)
 }
 
-/** GET /api/payroll/reports/{id}/ — path id is the user id for payout history. */
+/** Payroll History: GET /api/payroll/reports/?user_id={userId} */
 export const fetchSalaryReportById = async (tenantSlug, userId) => {
   const id = requireId(userId, 'Employee')
-  const { data } = await api.get(`api/payroll/reports/${id}/`, tenantOpts(tenantSlug))
-  const payload = unwrap(data)
-  const rows = asList(payload)
-  if (rows.length) {
-    return rows.map(normalizeSalaryReport).filter((r) => r.id || r.monthKey)
-  }
-  if (payload && typeof payload === 'object') {
-    const one = normalizeSalaryReport(payload)
-    return one.id || one.monthKey ? [one] : []
-  }
-  return []
+  return fetchSalaryReports(tenantSlug, { userId: id })
 }
 
 export const finalizeSalaryReport = async (tenantSlug, reportId) => {

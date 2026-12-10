@@ -31,7 +31,7 @@ const EMPTY = {
   postal_code: '',
 }
 
-const LocationsPage = () => {
+const LocationsPage = ({ embedded = false } = {}) => {
   const access = useAccess()
   const canWrite = access.canWrite
   const tenantSlug = resolveCatalogTenantSlug(access.tenant)
@@ -162,7 +162,7 @@ const LocationsPage = () => {
       />
 
       {!tenantSlug ? (
-        <StatusBanner type="warning" message="Select or activate a tenant first so X-Tenant can be sent." />
+        <StatusBanner type="warning" message="Select or activate a tenant first." />
       ) : null}
       {status.message ? <StatusBanner type={status.type} message={status.message} /> : null}
 

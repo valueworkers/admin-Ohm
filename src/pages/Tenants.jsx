@@ -600,10 +600,10 @@ const Tenants = () => {
       setEditForm(EMPTY_EDIT)
       await load()
     } catch (err) {
-      setStatus({
+    setStatus({
         type: 'error',
         message: apiErrorMessage(err, 'Could not update tenant.'),
-      })
+    })
     } finally {
       setSaving(false)
     }
@@ -623,12 +623,12 @@ const Tenants = () => {
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btnSecondary} onClick={load} disabled={loading}>
               <FiRefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden />
-              Refresh
-            </button>
-            <button type="button" className={btnPrimary} onClick={() => setModalOpen(true)}>
+            Refresh
+          </button>
+          <button type="button" className={btnPrimary} onClick={() => setModalOpen(true)}>
               <FiPlus className="h-4 w-4" aria-hidden />
               Create tenant
-            </button>
+          </button>
             {isSuperAdmin ? (
               <button
                 type="button"
@@ -646,7 +646,7 @@ const Tenants = () => {
             <Link to="/tenants/offboarded" className={btnSecondary}>
               Offboarded
             </Link>
-          </div>
+        </div>
         }
       />
 
@@ -666,19 +666,19 @@ const Tenants = () => {
               actionLabel="Refresh"
               onAction={load}
             />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-sm">
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left text-sm">
                 <thead className={tableHeadClass}>
-                  <tr>
-                    <th className="px-4 py-3">Tenant</th>
+                <tr>
+                  <th className="px-4 py-3">Tenant</th>
                     <th className="px-4 py-3">Contact</th>
                     <th className="px-4 py-3">Domain</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Created</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
                 <tbody className="divide-y divide-stone-100">
                   {rows.map((row) => (
                     <tr key={row.id} className="hover:bg-stone-50">
@@ -720,8 +720,8 @@ const Tenants = () => {
                             <FiEdit2 className="h-3.5 w-3.5" aria-hidden />
                             Edit
                           </button>
-                          <button
-                            type="button"
+                            <button
+                              type="button"
                             className={`${btnGhost} border-amber-200 text-amber-800 hover:border-amber-300 hover:bg-amber-50 disabled:border-stone-200 disabled:text-stone-400 disabled:hover:bg-white`}
                             onClick={() => setSuspendTarget(row)}
                             disabled={!canSuspend(row.status)}
@@ -734,7 +734,7 @@ const Tenants = () => {
                           >
                             <FiPauseCircle className="h-3.5 w-3.5" aria-hidden />
                             Suspend
-                          </button>
+                            </button>
                           <button
                             type="button"
                             className={`${btnGhost} border-emerald-200 text-emerald-800 hover:border-emerald-300 hover:bg-emerald-50 disabled:border-stone-200 disabled:text-stone-400 disabled:hover:bg-white`}
@@ -769,11 +769,11 @@ const Tenants = () => {
                       </td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
       )}
 
       <OnboardTenantModal
@@ -1023,33 +1023,33 @@ const Tenants = () => {
               Main details
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="sm:col-span-2">
+          <div className="sm:col-span-2">
                 <label className={labelClass} htmlFor="edit-name">
                   Organization name
-                </label>
-                <input
+            </label>
+            <input
                   id="edit-name"
-                  className={fieldClass}
+              className={fieldClass}
                   value={editForm.name}
                   required
                   onChange={(e) => setEditField('name', e.target.value)}
                 />
-              </div>
-              <div>
+          </div>
+          <div>
                 <label className={labelClass} htmlFor="edit-status">
                   Status
-                </label>
+            </label>
                 <input
                   id="edit-status"
                   className={fieldClass}
                   value={editForm.status}
                   onChange={(e) => setEditField('status', e.target.value)}
                 />
-              </div>
-              <div>
+          </div>
+          <div>
                 <label className={labelClass} htmlFor="edit-email">
                   Contact email
-                </label>
+            </label>
                 <input
                   id="edit-email"
                   type="email"
@@ -1057,33 +1057,33 @@ const Tenants = () => {
                   value={editForm.contact_email}
                   onChange={(e) => setEditField('contact_email', e.target.value)}
                 />
-              </div>
-              <div>
+          </div>
+          <div>
                 <label className={labelClass} htmlFor="edit-phone">
                   Contact phone
-                </label>
+            </label>
                 <input
                   id="edit-phone"
                   className={fieldClass}
                   value={editForm.contact_phone}
                   onChange={(e) => setEditField('contact_phone', e.target.value)}
                 />
-              </div>
-              <div>
+          </div>
+          <div>
                 <label className={labelClass} htmlFor="edit-timezone">
                   Timezone
-                </label>
+            </label>
                 <input
                   id="edit-timezone"
                   className={fieldClass}
                   value={editForm.timezone}
                   onChange={(e) => setEditField('timezone', e.target.value)}
                 />
-              </div>
-              <div>
+          </div>
+          <div>
                 <label className={labelClass} htmlFor="edit-currency">
                   Currency
-                </label>
+            </label>
                 <input
                   id="edit-currency"
                   className={fieldClass}
@@ -1102,18 +1102,18 @@ const Tenants = () => {
                   onChange={(e) => setEditField('tagsText', e.target.value)}
                   placeholder="Comma-separated, e.g. test, care"
                 />
-              </div>
-              <div>
+          </div>
+          <div>
                 <label className={labelClass} htmlFor="edit-owner">
                   Owner id
-                </label>
+            </label>
                 <input
                   id="edit-owner"
                   className={fieldClass}
                   value={editForm.owner}
                   onChange={(e) => setEditField('owner', e.target.value)}
                 />
-              </div>
+          </div>
               {editTarget?.created_at ? (
                 <div>
                   <p className={labelClass}>Created</p>
@@ -1145,10 +1145,10 @@ const Tenants = () => {
                     className="rounded-xl border border-stone-200 bg-stone-50/60 p-3"
                   >
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="sm:col-span-2">
+          <div className="sm:col-span-2">
                         <label className={labelClass} htmlFor={`edit-domain-${index}`}>
                           Domain
-                        </label>
+            </label>
                         <input
                           id={`edit-domain-${index}`}
                           className={fieldClass}
@@ -1156,7 +1156,7 @@ const Tenants = () => {
                           onChange={(e) => updateDomain(index, { domain: e.target.value })}
                           placeholder="example-clinic.o-hm.com"
                         />
-                      </div>
+          </div>
                       <label className="flex items-center gap-2 text-sm text-stone-700">
                         <input
                           type="checkbox"
@@ -1263,32 +1263,32 @@ const Tenants = () => {
                     className="rounded-xl border border-stone-200 bg-stone-50/60 p-3"
                   >
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <div>
+          <div>
                         <label className={labelClass} htmlFor={`edit-sub-plan-${index}`}>
                           Plan
-                        </label>
+            </label>
                         <input
                           id={`edit-sub-plan-${index}`}
                           className={fieldClass}
                           value={s.plan}
                           onChange={(e) => updateSubscription(index, { plan: e.target.value })}
                         />
-                      </div>
-                      <div>
+          </div>
+          <div>
                         <label className={labelClass} htmlFor={`edit-sub-status-${index}`}>
                           Status
-                        </label>
+            </label>
                         <input
                           id={`edit-sub-status-${index}`}
                           className={fieldClass}
                           value={s.status}
                           onChange={(e) => updateSubscription(index, { status: e.target.value })}
                         />
-                      </div>
-                      <div>
+          </div>
+          <div>
                         <label className={labelClass} htmlFor={`edit-sub-start-${index}`}>
                           Starts
-                        </label>
+            </label>
                         <input
                           id={`edit-sub-start-${index}`}
                           className={fieldClass}
@@ -1297,7 +1297,7 @@ const Tenants = () => {
                             updateSubscription(index, { starts_at: e.target.value })
                           }
                         />
-                      </div>
+          </div>
                       <div>
                         <label className={labelClass} htmlFor={`edit-sub-end-${index}`}>
                           Ends

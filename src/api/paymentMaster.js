@@ -11,6 +11,17 @@ const cleanParams = (params = {}) =>
     Object.entries(params).filter(([, v]) => v !== '' && v != null && v !== 'all'),
   )
 
+const unwrap = (data) => data?.data || data
+
+const asList = (data) => {
+  const raw = unwrap(data)
+  if (Array.isArray(raw?.results)) return { meta: raw, results: raw.results }
+  if (Array.isArray(raw?.data?.results)) return { meta: raw.data, results: raw.data.results }
+  if (Array.isArray(raw)) return { meta: { count: raw.length }, results: raw }
+  if (Array.isArray(data?.results)) return { meta: data, results: data.results }
+  return { meta: raw || {}, results: [] }
+}
+
 const num = (v) => {
   if (v == null || v === '') return 0
   const n = Number(v)
@@ -107,49 +118,167 @@ export const parseDailyCollection = (dailyCollection, year, month) => {
   return out
 }
 
-/** Month-wise performance — OAS: year; live client also sends year_type. */
+const formatDateShort = (v) => {
+  if (!v) return '—'
+  const d = new Date(v)
+  if (Number.isNaN(d.getTime())) return String(v).slice(0, 10)
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+/** Flatten analytics invoice list (flat or patient-grouped). */
+export const flattenAnalyticsInvoices = (results = []) => {
+  const out = []
+  for (const item of results || []) {
+    if (Array.isArray(item?.invoices)) {
+      const groupName = item.patient_name || ''
+      const groupId = item.patient_id || item.user_id || ''
+      for (const inv of item.invoices) {
+        out.push(normalizeAnalyticsInvoice(inv, { patient_name: groupName, patient_id: groupId }))
+      }
+    } else {
+      out.push(normalizeAnalyticsInvoice(item))
+    }
+  }
+  return out
+}
+
+export const normalizeAnalyticsInvoice = (row = {}, group = {}) => {
+  const booking = row.booking && typeof row.booking === 'object' ? row.booking : null
+  const total = num(row.total_amount ?? row.total ?? row.grand_total)
+  const paid = num(row.amount_paid ?? row.paid_amount)
+  const due = num(
+    row.balance_due ??
+      row.remaining_amount ??
+      row.amount_due ??
+      Math.max(0, total - paid),
+  )
+  const status = String(row.status || '').toUpperCase()
+  return {
+    id: String(row.id ?? row.invoice_id ?? ''),
+    billNo: row.invoice_number || row.bill_no || row.number || (row.id != null ? String(row.id) : '—'),
+    patient: row.patient_name || group.patient_name || '—',
+    patientId: row.patient_id || group.patient_id || row.patient || '',
+    from: formatDateShort(row.period_start || row.start_date || row.issue_date || row.issued_date),
+    to: formatDateShort(row.period_end || row.end_date || row.due_date),
+    total,
+    paid,
+    due,
+    status,
+    booking: booking?.order_id || row.booking_order || row.order_id || '—',
+    venue: booking?.venue || row.venue_name || row.venue || '—',
+    service: booking?.service || row.service_name || row.service || '—',
+    pkg: booking?.package || row.package_name || row.package || '—',
+    raw: row,
+  }
+}
+
+export const paymentStatusLabel = (status) => {
+  const s = String(status || '').toUpperCase()
+  if (s === 'PARTIALLY_PAID' || s === 'PARTLY_PAID') return 'Partly paid'
+  if (s === 'UNPAID') return 'Unpaid'
+  if (s === 'PAID' || s === 'FULLY_PAID') return 'Paid'
+  return s || '—'
+}
+
+/** GET /api/analytics/payment-master/month-wise-performance/ */
 export const fetchMonthWisePerformance = async (tenantSlug, { year, yearType = 'CY' } = {}) => {
   const { data } = await api.get('api/analytics/payment-master/month-wise-performance/', {
     ...tenantOpts(tenantSlug),
     params: cleanParams({ year, year_type: yearType }),
   })
+  const raw = unwrap(data) || {}
   const displayYear = yearType === 'FY' ? Number(year) - 1 : Number(year)
-  const rows = Array.isArray(data?.rows) ? data.rows : []
+  const rows = Array.isArray(raw.rows) ? raw.rows : Array.isArray(data?.rows) ? data.rows : []
+  const summary = raw.summary || data?.summary
   return {
     rows: rows.map((r) => normalizeMonthlyRow(r, displayYear)),
-    summary: data?.summary ? normalizeMonthlySummary(data.summary) : null,
+    summary: summary ? normalizeMonthlySummary(summary) : null,
   }
 }
 
-/**
- * Daily collection — OAS: date; live client: year + month.
- * Send year/month plus date (1st of month) for compatibility.
- */
-export const fetchDailyCollection = async (tenantSlug, { year, month } = {}) => {
+/** GET /api/analytics/payment-master/daily-collection/ */
+export const fetchDailyCollection = async (
+  tenantSlug,
+  { year, month, yearType = 'CY' } = {},
+) => {
   const y = Number(year)
   const m = Number(month)
   const date = `${y}-${String(m).padStart(2, '0')}-01`
   const { data } = await api.get('api/analytics/payment-master/daily-collection/', {
     ...tenantOpts(tenantSlug),
-    params: cleanParams({ year: y, month: m, date }),
+    params: cleanParams({ year: y, month: m, date, year_type: yearType }),
   })
-  return parseDailyCollection(data?.daily_collection, y, m)
+  const raw = unwrap(data) || {}
+  return parseDailyCollection(raw.daily_collection ?? data?.daily_collection, y, m)
 }
 
-/**
- * Payment mode analytics — OAS: start_date/end_date; live: year+year_type or year+month.
- */
+/** GET /api/analytics/payment-master/payment-mode-analytics/ */
 export const fetchPaymentModeAnalytics = async (tenantSlug, params = {}) => {
-  const query = {}
+  const query = {
+    year: params.year,
+    year_type: params.yearType,
+    month: params.month,
+  }
   if (params.startDate) query.start_date = params.startDate
   if (params.endDate) query.end_date = params.endDate
-  if (params.year != null) query.year = params.year
-  if (params.yearType) query.year_type = params.yearType
-  if (params.month != null) query.month = params.month
 
   const { data } = await api.get('api/analytics/payment-master/payment-mode-analytics/', {
     ...tenantOpts(tenantSlug),
     params: cleanParams(query),
   })
-  return data
+  return unwrap(data) || data
+}
+
+/**
+ * GET /api/analytics/invoices/
+ * status required: UNPAID | PARTIALLY_PAID (UI constraint)
+ */
+export const fetchAnalyticsInvoices = async (
+  tenantSlug,
+  {
+    status,
+    page = 1,
+    pageSize = 20,
+    ordering = '-issue_date',
+    year,
+    month,
+    yearType,
+    patient,
+    bookingType,
+  } = {},
+) => {
+  const { data } = await api.get('api/analytics/invoices/', {
+    ...tenantOpts(tenantSlug),
+    params: cleanParams({
+      status,
+      page,
+      page_size: pageSize,
+      ordering,
+      year,
+      month,
+      year_type: yearType,
+      patient,
+      secondary_order__primary_order__booking_type: bookingType,
+    }),
+  })
+  const { meta, results } = asList(data)
+  const count = Number(meta?.count ?? results.length) || 0
+  const size = Number(meta?.page_size ?? pageSize) || pageSize
+  return {
+    count,
+    next: meta?.next ?? null,
+    previous: meta?.previous ?? null,
+    currentPage: Number(meta?.current_page ?? page) || page,
+    totalPages:
+      Number(meta?.total_pages) ||
+      Math.max(1, Math.ceil(count / size) || 1),
+    pageSize: size,
+    results: flattenAnalyticsInvoices(results),
+  }
+}
+
+/** Count-only helper (page_size=1) for status chips. */
+export const fetchAnalyticsInvoiceCount = async (tenantSlug, params = {}) => {
+  const res = await fetchAnalyticsInvoices(tenantSlug, { ...params, page: 1, pageSize: 1 })
+  return res.count
 }

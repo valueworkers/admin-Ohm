@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { FiEdit2, FiLoader, FiPlus, FiSearch, FiTrash2 } from 'react-icons/fi'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { FiDownload, FiEdit2, FiLoader, FiPlus, FiSearch, FiTrash2 } from 'react-icons/fi'
 import {
   AVAILABLE_FOR_OPTIONS,
   LANGUAGE_SUGGESTIONS,
@@ -9,13 +9,18 @@ import {
   fetchStaffForHire,
   updateStaffForHire,
 } from '../api/staffForHire'
+import ColumnChooser from '../components/ui/ColumnChooser'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
+import DraggableTh from '../components/ui/DraggableTh'
 import Modal from '../components/ui/Modal'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
 import { useAccess } from '../hooks/useAccess'
+import { useColumnOrder } from '../hooks/useColumnOrder'
+import { useColumnVisibility } from '../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../utils/errors'
+import { downloadExcelTable } from '../utils/exportExcel'
 import { resolveCatalogTenantSlug } from '../utils/tenantHeader'
 import {
   btnGhost,
@@ -26,6 +31,20 @@ import {
   tableHeadClass,
   tableWrapClass,
 } from '../utils/ui'
+
+const HIRE_COLUMNS = [
+  { id: 'name', label: 'Name', defaultOn: true },
+  { id: 'vendor', label: 'Vendor', defaultOn: true },
+  { id: 'contact', label: 'Contact', defaultOn: true },
+  { id: 'availableFrom', label: 'Available from', defaultOn: true },
+  { id: 'availableFor', label: 'Available for', defaultOn: true },
+  { id: 'language', label: 'Language', defaultOn: true },
+  { id: 'skill', label: 'Skill', defaultOn: true },
+  { id: 'price', label: 'Price', defaultOn: true },
+  { id: 'status', label: 'Status', defaultOn: true },
+  { id: 'email', label: 'Email', defaultOn: false },
+  { id: 'mobile', label: 'Mobile', defaultOn: false },
+]
 
 const EMPTY = {
   staffName: '',
@@ -91,6 +110,23 @@ const StaffForHirePage = () => {
   const canWrite = access.canWrite
   const tenantSlug = resolveCatalogTenantSlug(access.tenant)
 
+  const colIds = HIRE_COLUMNS.map((c) => c.id)
+  const defaultVisible = HIRE_COLUMNS.filter((c) => c.defaultOn).map((c) => c.id)
+  const { columnOrder, moveColumn } = useColumnOrder('sc_staff_for_hire_order_v1', colIds)
+  const { visibleIds, toggleColumn, showAll, showDefault } = useColumnVisibility(
+    'sc_staff_for_hire_cols_v1',
+    colIds,
+    defaultVisible,
+  )
+  const visibleColumns = useMemo(
+    () =>
+      columnOrder
+        .filter((id) => visibleIds.includes(id))
+        .map((id) => HIRE_COLUMNS.find((c) => c.id === id))
+        .filter(Boolean),
+    [columnOrder, visibleIds],
+  )
+
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -100,6 +136,54 @@ const StaffForHirePage = () => {
   const [page, setPage] = useState(1)
   const [count, setCount] = useState(0)
   const pageSize = 20
+
+  const hireCellText = (colId, row) => {
+    switch (colId) {
+      case 'name':
+        return row.staffName || ''
+      case 'vendor':
+        return row.vendorName || ''
+      case 'contact':
+        return [row.email, row.mobileNumber].filter(Boolean).join(' · ')
+      case 'availableFrom':
+        return formatDate(row.availableFrom)
+      case 'availableFor':
+        return row.availableFor?.length ? row.availableFor.join(', ') : ''
+      case 'language':
+        return row.language?.length ? row.language.join(', ') : ''
+      case 'skill':
+        return row.skill?.length ? row.skill.join(', ') : ''
+      case 'price':
+        return money(row.price)
+      case 'status':
+        return [
+          row.isActive ? 'Active' : 'Inactive',
+          row.isAvailable ? 'Available' : 'Unavailable',
+        ].join(', ')
+      case 'email':
+        return row.email || ''
+      case 'mobile':
+        return row.mobileNumber || ''
+      default:
+        return ''
+    }
+  }
+
+  const exportExcel = () => {
+    try {
+      downloadExcelTable(
+        'staff-for-hire',
+        visibleColumns.map((c) => c.label),
+        rows.map((row) => visibleColumns.map((c) => hireCellText(c.id, row))),
+      )
+      setStatus({
+        type: 'success',
+        message: `Exported ${rows.length} listing${rows.length === 1 ? '' : 's'} to Excel.`,
+      })
+    } catch (err) {
+      setStatus({ type: 'error', message: err?.message || 'Could not export listings.' })
+    }
+  }
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState(null)
@@ -111,9 +195,13 @@ const StaffForHirePage = () => {
 
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  const [selectedIds, setSelectedIds] = useState([])
+  const [hiring, setHiring] = useState(false)
 
   const totalPages = Math.max(1, Math.ceil((count || 0) / pageSize) || 1)
   const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }))
+  const selectedRows = rows.filter((r) => selectedIds.includes(String(r.id)))
+  const hireableSelected = selectedRows.filter((r) => r.isActive)
 
   const load = useCallback(async () => {
     if (!tenantSlug) {
@@ -277,6 +365,59 @@ const StaffForHirePage = () => {
     }
   }
 
+  const toggleSelect = (id) => {
+    const key = String(id)
+    setSelectedIds((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]))
+  }
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length === rows.length) setSelectedIds([])
+    else setSelectedIds(rows.map((r) => String(r.id)))
+  }
+
+  const hireListing = async (row) => {
+    if (!row.isActive) {
+      setStatus({ type: 'error', message: 'Make active to hire.' })
+      return
+    }
+    await updateStaffForHire(tenantSlug, row.id, { is_available: false })
+  }
+
+  const hireOne = async (row) => {
+    if (!canWrite) return
+    setHiring(true)
+    try {
+      await hireListing(row)
+      setStatus({ type: 'success', message: `Hired ${row.staffName || 'listing'}.` })
+      setSelectedIds((prev) => prev.filter((id) => id !== String(row.id)))
+      load()
+    } catch (err) {
+      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not hire listing.') })
+    } finally {
+      setHiring(false)
+    }
+  }
+
+  const hireSelected = async () => {
+    if (!canWrite || !hireableSelected.length) return
+    setHiring(true)
+    try {
+      for (const row of hireableSelected) {
+        await hireListing(row)
+      }
+      setStatus({
+        type: 'success',
+        message: `Hired ${hireableSelected.length} listing${hireableSelected.length === 1 ? '' : 's'}.`,
+      })
+      setSelectedIds([])
+      load()
+    } catch (err) {
+      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not hire selected.') })
+    } finally {
+      setHiring(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -287,7 +428,7 @@ const StaffForHirePage = () => {
           canWrite ? (
             <button type="button" className={btnPrimary} onClick={openCreate} disabled={!tenantSlug}>
               <FiPlus className="h-4 w-4" />
-              Add listing
+              Create
             </button>
           ) : null
         }
@@ -311,7 +452,7 @@ const StaffForHirePage = () => {
                 runSearch()
               }
             }}
-            placeholder="Search name, vendor, skill…"
+            placeholder="Search name, vendor, skill, language…"
             aria-label="Search staff for hire"
             disabled={!tenantSlug || loading}
           />
@@ -319,6 +460,46 @@ const StaffForHirePage = () => {
         <button type="button" className={btnPrimary} onClick={runSearch} disabled={!tenantSlug || loading}>
           Search
         </button>
+        <button
+          type="button"
+          className={btnSecondary}
+          onClick={() => {
+            setSearch('')
+            setSearchApplied('')
+            setPage(1)
+          }}
+          disabled={!tenantSlug || loading}
+        >
+          Clear
+        </button>
+        <ColumnChooser
+          columns={HIRE_COLUMNS}
+          visibleIds={visibleIds}
+          onToggle={(id) => toggleColumn(id, { minVisible: 2 })}
+          onShowAll={showAll}
+          onShowDefault={showDefault}
+          buttonLabel="Columns"
+        />
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+          disabled={!rows.length || loading}
+          onClick={exportExcel}
+        >
+          <FiDownload className="h-4 w-4" aria-hidden />
+          Export Excel
+        </button>
+        {canWrite && hireableSelected.length > 0 ? (
+          <button
+            type="button"
+            className={`${btnPrimary} bg-emerald-700 hover:bg-emerald-800`}
+            onClick={hireSelected}
+            disabled={hiring}
+          >
+            {hiring ? <FiLoader className="h-4 w-4 animate-spin" /> : null}
+            Hire selected ({hireableSelected.length})
+          </button>
+        ) : null}
       </div>
 
       {loadError ? <ErrorState message={loadError} onRetry={load} /> : null}
@@ -338,69 +519,145 @@ const StaffForHirePage = () => {
               <table className="min-w-full text-left text-sm">
                 <thead className={tableHeadClass}>
                   <tr>
-                    <th className="px-3 py-3">Name</th>
-                    <th className="px-3 py-3">Vendor</th>
-                    <th className="px-3 py-3">Contact</th>
-                    <th className="px-3 py-3">Available from</th>
-                    <th className="px-3 py-3">Available for</th>
-                    <th className="px-3 py-3">Language</th>
-                    <th className="px-3 py-3">Skill</th>
-                    <th className="px-3 py-3">Price</th>
-                    <th className="px-3 py-3">Status</th>
-                    <th className="px-3 py-3">Actions</th>
+                    <th className="px-3 py-3">
+                      <input
+                        type="checkbox"
+                        checked={rows.length > 0 && selectedIds.length === rows.length}
+                        onChange={toggleSelectAll}
+                        aria-label="Select all on page"
+                      />
+                    </th>
+                    {visibleColumns.map((col) => (
+                      <DraggableTh
+                        key={col.id}
+                        id={col.id}
+                        onReorder={moveColumn}
+                        className="px-3 py-3 text-[10px] font-semibold uppercase tracking-wide text-stone-500"
+                      >
+                        {col.label}
+                      </DraggableTh>
+                    ))}
+                    {canWrite ? (
+                      <th className="px-3 py-3 text-right text-[10px] font-semibold uppercase tracking-wide text-stone-500">
+                        Actions
+                      </th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((row) => (
                     <tr key={row.id} className="border-t border-stone-100 hover:bg-stone-50/80">
-                      <td className="px-3 py-2.5 font-medium text-stone-900">{row.staffName || '—'}</td>
-                      <td className="px-3 py-2.5 text-stone-600">{row.vendorName || '—'}</td>
-                      <td className="px-3 py-2.5 text-stone-600">
-                        <div>{row.email || '—'}</div>
-                        <div className="text-xs text-stone-400">{row.mobileNumber || ''}</div>
-                      </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-stone-600">
-                        {formatDate(row.availableFrom)}
-                      </td>
-                      <td className="px-3 py-2.5 text-stone-600">
-                        {row.availableFor?.length ? row.availableFor.join(', ') : '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-stone-600">
-                        {row.language?.length ? row.language.join(', ') : '—'}
-                      </td>
-                      <td className="px-3 py-2.5 text-stone-600">
-                        {row.skill?.length ? row.skill.join(', ') : '—'}
-                      </td>
-                      <td className="px-3 py-2.5 tabular-nums font-medium">{money(row.price)}</td>
                       <td className="px-3 py-2.5">
-                        <div className="flex flex-col gap-1">
-                          <span
-                            className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              row.isActive
-                                ? 'bg-emerald-50 text-emerald-800'
-                                : 'bg-rose-50 text-rose-700'
-                            }`}
-                          >
-                            {row.isActive ? 'Active' : 'Inactive'}
-                          </span>
-                          <button
-                            type="button"
-                            className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                              row.isAvailable
-                                ? 'bg-brand-50 text-brand-800'
-                                : 'bg-stone-100 text-stone-600'
-                            }`}
-                            onClick={() => toggleAvailable(row)}
-                            disabled={!canWrite}
-                            title="Toggle availability"
-                          >
-                            {row.isAvailable ? 'Available' : 'Unavailable'}
-                          </button>
-                        </div>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(String(row.id))}
+                          onChange={() => toggleSelect(row.id)}
+                          aria-label={`Select ${row.staffName || 'listing'}`}
+                        />
                       </td>
-                      <td className="px-3 py-2.5">
-                        {canWrite ? (
-                          <div className="flex flex-wrap gap-1.5">
+                      {visibleColumns.map((col) => {
+                        if (col.id === 'name') {
+                          return (
+                            <td key={col.id} className="px-3 py-2.5 font-medium text-stone-900">
+                              {row.staffName || '—'}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'vendor') {
+                          return (
+                            <td key={col.id} className="px-3 py-2.5 text-stone-600">
+                              {row.vendorName || '—'}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'contact') {
+                          return (
+                            <td key={col.id} className="px-3 py-2.5 text-stone-600">
+                              <div>{row.email || '—'}</div>
+                              <div className="text-xs text-stone-400">{row.mobileNumber || ''}</div>
+                            </td>
+                          )
+                        }
+                        if (col.id === 'availableFrom') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="whitespace-nowrap px-3 py-2.5 text-stone-600"
+                            >
+                              {formatDate(row.availableFrom)}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'availableFor') {
+                          return (
+                            <td key={col.id} className="px-3 py-2.5 text-stone-600">
+                              {row.availableFor?.length ? row.availableFor.join(', ') : '—'}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'language') {
+                          return (
+                            <td key={col.id} className="px-3 py-2.5 text-stone-600">
+                              {row.language?.length ? row.language.join(', ') : '—'}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'skill') {
+                          return (
+                            <td key={col.id} className="px-3 py-2.5 text-stone-600">
+                              {row.skill?.length ? row.skill.join(', ') : '—'}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'price') {
+                          return (
+                            <td
+                              key={col.id}
+                              className="px-3 py-2.5 font-medium tabular-nums text-stone-800"
+                            >
+                              {money(row.price)}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'status') {
+                          return (
+                            <td key={col.id} className="px-3 py-2.5">
+                              <div className="flex flex-col gap-1">
+                                <span
+                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                    row.isActive
+                                      ? 'bg-emerald-50 text-emerald-800'
+                                      : 'bg-rose-50 text-rose-700'
+                                  }`}
+                                >
+                                  {row.isActive ? 'Active' : 'Inactive'}
+                                </span>
+                                <button
+                                  type="button"
+                                  className={`inline-flex w-fit rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                    row.isAvailable
+                                      ? 'bg-brand-50 text-brand-800'
+                                      : 'bg-stone-100 text-stone-600'
+                                  }`}
+                                  onClick={() => toggleAvailable(row)}
+                                  disabled={!canWrite}
+                                  title="Toggle availability"
+                                >
+                                  {row.isAvailable ? 'Available' : 'Unavailable'}
+                                </button>
+                              </div>
+                            </td>
+                          )
+                        }
+                        return (
+                          <td key={col.id} className="px-3 py-2.5 text-stone-600">
+                            {hireCellText(col.id, row) || '—'}
+                          </td>
+                        )
+                      })}
+                      {canWrite ? (
+                        <td className="px-3 py-2.5">
+                          <div className="flex flex-wrap justify-end gap-1.5">
                             <button
                               type="button"
                               className={btnGhost}
@@ -412,6 +669,16 @@ const StaffForHirePage = () => {
                             </button>
                             <button
                               type="button"
+                              className={btnGhost}
+                              onClick={() => hireOne(row)}
+                              disabled={!row.isActive || hiring}
+                              title={row.isActive ? 'Hire' : 'Make active to hire'}
+                              aria-label={`Hire ${row.staffName}`}
+                            >
+                              Hire
+                            </button>
+                            <button
+                              type="button"
                               className={`${btnGhost} text-rose-700`}
                               onClick={() => setDeleteTarget(row)}
                               aria-label={`Delete ${row.staffName}`}
@@ -420,10 +687,8 @@ const StaffForHirePage = () => {
                               Delete
                             </button>
                           </div>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>
@@ -431,7 +696,9 @@ const StaffForHirePage = () => {
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-stone-100 px-4 py-3 text-sm text-stone-600">
               <span>
-                {count} listing{count === 1 ? '' : 's'} · page {page} of {totalPages}
+                Showing {rows.length} on this page · total {count} · {selectedIds.length} selected
+                {searchApplied ? ` · filtered by "${searchApplied}"` : ''}. Page {page} of{' '}
+                {totalPages}
               </span>
               <div className="flex gap-2">
                 <button

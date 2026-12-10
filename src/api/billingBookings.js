@@ -22,6 +22,15 @@ const tenantOpts = (tenantSlug) => {
 
 const str = (v) => String(v ?? '').trim()
 
+const addressText = (value) => {
+  if (!value) return ''
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'object') {
+    return str(value.address || value.line1 || value.full || value.location || '')
+  }
+  return str(value)
+}
+
 const patientOf = (row = {}) =>
   row.patient && typeof row.patient === 'object' ? row.patient : {}
 
@@ -32,7 +41,7 @@ const firstSecondaryLocality = (row = {}) => {
       ? row.secondary_bookings
       : []
   for (const so of list) {
-    const loc = str(so?.location_locality)
+    const loc = str(so?.location_locality) || addressText(so?.client_address)
     if (loc) return loc
   }
   return ''
@@ -42,10 +51,12 @@ const primaryLocation = (row = {}) =>
   str(row.location) ||
   str(row.location_locality) ||
   str(row.venue_name) ||
-  str(row.client_address)
+  addressText(row.client_address)
 
 const secondaryLocation = (row = {}) =>
-  str(row.location_locality) || str(row.client_address) || str(row.venue_name)
+  str(row.location_locality) ||
+  addressText(row.client_address) ||
+  str(row.venue_name)
 
 export const BOOKING_TYPE_OPTIONS = [
   { value: 'ALL', label: 'All location types' },
@@ -64,12 +75,12 @@ export const BOOKING_STATUS_FILTERS = [
 ]
 
 export const BOOKING_ORDERING_OPTIONS = [
+  { value: 'patient__first_name', label: 'Patient Name A–Z' },
+  { value: '-patient__first_name', label: 'Patient Name Z–A' },
   { value: '-end_datetime', label: 'Ending date ↓' },
   { value: 'end_datetime', label: 'Ending date ↑' },
   { value: 'auto_continue', label: 'Auto-renew ↑' },
   { value: '-auto_continue', label: 'Auto-renew ↓' },
-  { value: 'patient__first_name', label: 'Patient name A–Z' },
-  { value: '-patient__first_name', label: 'Patient name Z–A' },
 ]
 
 export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
@@ -137,6 +148,8 @@ export const normalizePrimaryBooking = (row = {}) => {
     subtotal: row.subtotal ?? null,
     discountAmount: row.discount_amount ?? '',
     premiumAmount: row.premium_amount ?? '',
+    createdAt: row.created_at || '',
+    modifiedAt: row.modified_at || row.updated_at || '',
     raw: row,
   }
 }
@@ -222,6 +235,75 @@ export const buildBookingEditBody = (form = {}) => {
     if (Number.isFinite(n)) body.premium_amount = n
   }
   return body
+}
+
+const money2 = (value) => {
+  const n = Number(value)
+  return (Number.isFinite(n) ? n : 0).toFixed(2)
+}
+
+/** POST /api/billing/bookings/ */
+export const createPrimaryBooking = async (tenantSlug, form = {}) => {
+  const patient = String(form.patient || form.patientId || '').trim()
+  const pkg = String(form.package || form.packageId || '').trim()
+  if (!patient) throw new Error('Patient is required.')
+  if (!pkg) throw new Error('Package is required.')
+
+  const body = {
+    patient,
+    package: Number(pkg) || pkg,
+    start_datetime: toIstDatetime(form.startDate, form.startTime || '09:00'),
+    end_datetime: toIstDatetime(form.endDate, form.endTime || '18:00'),
+    discount_amount: money2(form.discountAmount ?? 0),
+    premium_amount: money2(form.premiumAmount ?? 0),
+    auto_continue: Boolean(form.autoContinue),
+    notes: String(form.notes || ''),
+  }
+
+  const bookingType = String(form.bookingType || '').toUpperCase()
+  if (bookingType) body.booking_type = bookingType
+
+  const venue = String(form.venue || form.venueId || '').trim()
+  const clientAddress = String(form.clientAddress || form.client_address || '').trim()
+  if (bookingType === 'CLIENT_SIDE' || bookingType === 'AT_HOME') {
+    if (clientAddress) body.client_address = clientAddress
+    else if (venue) body.venue = Number(venue) || venue
+  } else if (venue) {
+    body.venue = Number(venue) || venue
+  }
+
+  const { data } = await api.post('api/billing/bookings/', body, tenantOpts(tenantSlug))
+  return normalizePrimaryBooking(data?.data || data)
+}
+
+/** DELETE /api/billing/bookings/{id}/ */
+export const deletePrimaryBooking = async (tenantSlug, bookingId) => {
+  const id = String(bookingId ?? '').trim()
+  if (!id) throw new Error('Booking id is required.')
+  await api.delete(`api/billing/bookings/${id}/`, tenantOpts(tenantSlug))
+  return { id }
+}
+
+/** POST /api/billing/bookings/{id}/create-ternary-service/ */
+export const createTernaryService = async (tenantSlug, bookingId, form = {}) => {
+  const id = String(bookingId ?? '').trim()
+  if (!id) throw new Error('Booking id is required.')
+  const body = {
+    service: String(form.service || form.serviceId || '').trim(),
+    package: String(form.package || form.packageId || '').trim(),
+    start_datetime: toIstDatetime(form.startDate, form.startTime || '09:00'),
+    end_datetime: toIstDatetime(form.endDate, form.endTime || '18:00'),
+    discount_amount: money2(form.discountAmount ?? 0),
+    premium_amount: money2(form.premiumAmount ?? 0),
+  }
+  const venue = String(form.venue || form.venueId || '').trim()
+  if (venue) body.venue = venue
+  const { data } = await api.post(
+    `api/billing/bookings/${id}/create-ternary-service/`,
+    body,
+    tenantOpts(tenantSlug),
+  )
+  return data
 }
 
 /** GET /api/billing/bookings/ */

@@ -39,11 +39,6 @@ import {
 
 const PAGE_SIZES = [10, 20, 50, 100]
 const CATEGORIES = ['REGULAR', 'CLINICAL', 'ADMIN', 'CONTRACT']
-const STATUS_FILTERS = [
-  { value: 'ALL', label: 'All statuses' },
-  { value: 'ACTIVE', label: 'Active' },
-  { value: 'INACTIVE', label: 'Inactive' },
-]
 const ORDERING_OPTIONS = [
   { value: 'first_name', label: 'Name A–Z' },
   { value: '-first_name', label: 'Name Z–A' },
@@ -192,7 +187,6 @@ const PayrollPage = () => {
   const [count, setCount] = useState(0)
   const [hasNext, setHasNext] = useState(false)
   const [hasPrevious, setHasPrevious] = useState(false)
-  const [statusFilter, setStatusFilter] = useState('ACTIVE')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [ordering, setOrdering] = useState('first_name')
 
@@ -266,27 +260,16 @@ const PayrollPage = () => {
     setLoading(true)
     setLoadError('')
     try {
-      const isActive =
-        statusFilter === 'ACTIVE' ? true : statusFilter === 'INACTIVE' ? false : undefined
       const data = await fetchEmployeePayroll(tenantSlug, {
         page,
         pageSize,
         search: searchApplied,
         ordering,
-        isActive,
         category: categoryFilter || undefined,
       })
-      let list = data.results
-      if (statusFilter === 'ACTIVE') list = list.filter((r) => r.isActive !== false)
-      if (statusFilter === 'INACTIVE') list = list.filter((r) => r.isActive === false)
-      if (categoryFilter) {
-        list = list.filter(
-          (r) => String(r.category || '').toUpperCase() === categoryFilter.toUpperCase(),
-        )
-      }
-      setRows(list)
-      setCount(statusFilter === 'ALL' && !categoryFilter ? data.count : list.length || data.count)
-      setHasNext(Boolean(data.next))
+      setRows(data.results)
+      setCount(Number(data.count) || data.results.length)
+      setHasNext(Boolean(data.next) || page * pageSize < (Number(data.count) || 0))
       setHasPrevious(Boolean(data.previous) || page > 1)
     } catch (err) {
       setRows([])
@@ -297,7 +280,7 @@ const PayrollPage = () => {
     } finally {
       setLoading(false)
     }
-  }, [tenantSlug, page, pageSize, searchApplied, statusFilter, categoryFilter, ordering])
+  }, [tenantSlug, page, pageSize, searchApplied, categoryFilter, ordering])
 
   useEffect(() => {
     load()
@@ -542,19 +525,17 @@ const PayrollPage = () => {
 
     setStructureModal((s) => ({ ...s, saving: true, error: '' }))
     const payload = {
-      user: employee.id,
       salary_type: form.salaryType,
       change_type: form.changeType,
-      amount: amountNum.toFixed(2),
       pf_amount: Number(form.pfAmount || 0).toFixed(2),
       esi_amount: Number(form.esiAmount || 0).toFixed(2),
-      salary_mode: 'BANK_TRANSFER',
+      amount: amountNum.toFixed(2),
       effective_from: form.effectiveFrom,
     }
 
     try {
       if (mode === 'add') {
-        await createSalaryStructure(tenantSlug, payload)
+        await createSalaryStructure(tenantSlug, payload, { userId: employee.id })
         setStatus({ type: 'success', message: 'Salary structure added.' })
       } else {
         await updateSalaryStructure(tenantSlug, structureId, payload)
@@ -626,6 +607,7 @@ const PayrollPage = () => {
       selected: {},
     })
     try {
+      // GET /api/payroll/reports/?user_id={employee.id}
       const reports = await fetchSalaryReportById(tenantSlug, employee.id)
       const { startDate, endDate } = periodRange(months)
       const inRange = reports.filter((r) => {
@@ -634,7 +616,7 @@ const PayrollPage = () => {
         return key >= startDate.slice(0, 7) && key <= endDate.slice(0, 7)
       })
       const sorted = [...inRange].sort((a, b) =>
-        String(b.monthKey).localeCompare(String(a.monthKey)),
+        String(b.monthKey || b.startDate).localeCompare(String(a.monthKey || a.startDate)),
       )
       setPayout({
         open: true,
@@ -652,7 +634,7 @@ const PayrollPage = () => {
         months,
         rows: [],
         loading: false,
-        error: apiErrorMessage(err, 'Could not load payout history.'),
+        error: apiErrorMessage(err, 'Could not load payroll history.'),
         selected: {},
       })
     }
@@ -841,22 +823,6 @@ const PayrollPage = () => {
             </button>
           </div>
           <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
-            <select
-              className={`${fieldClass} !w-auto min-w-[130px] shrink-0 !py-1.5`}
-              value={statusFilter}
-              onChange={(e) => {
-                setPage(1)
-                setStatusFilter(e.target.value)
-              }}
-              aria-label="Filter by status"
-              disabled={!tenantSlug || loading}
-            >
-              {STATUS_FILTERS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
             <select
               className={`${fieldClass} !w-auto min-w-[140px] shrink-0 !py-1.5`}
               value={categoryFilter}

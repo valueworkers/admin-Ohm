@@ -41,6 +41,7 @@ export const patientFullName = (row = {}) =>
   [row.first_name, row.last_name].filter(Boolean).join(' ').trim() ||
   row.full_name ||
   row.name ||
+  row.patient_name ||
   row.email ||
   (row.id ? `Patient #${row.id}` : '—')
 
@@ -67,6 +68,27 @@ const addressToString = (row = {}) => {
 }
 
 /** Billing patient — /api/billing/patients/ */
+const localityOf = (row = {}) => {
+  const addr = row.address && typeof row.address === 'object' ? row.address : null
+  return str(row.locality || addr?.locality || row.location_locality || '')
+}
+
+const locationTypeOf = (row = {}) => {
+  const raw = str(
+    row.location_type ||
+      row.locationType ||
+      row.booking_type ||
+      row.service_type ||
+      row.preferred_location_type ||
+      '',
+  ).toUpperCase()
+  if (!raw) return ''
+  if (raw.includes('CLIENT')) return 'CLIENT_SIDE'
+  if (raw.includes('OPD')) return 'OPD'
+  if (raw.includes('HOUSE') || raw.includes('IN_HOUSE') || raw.includes('IN-HOUSE')) return 'IN_HOUSE'
+  return raw
+}
+
 export const normalizePatient = (row = {}) => {
   const first = str(row.first_name)
   const last = str(row.last_name)
@@ -78,10 +100,15 @@ export const normalizePatient = (row = {}) => {
     patient_id: str(row.patient_id || row.id),
     first_name: first,
     last_name: last,
-    full_name: str(row.full_name) || [first, last].filter(Boolean).join(' ').trim(),
+    full_name:
+      str(row.full_name) ||
+      [first, last].filter(Boolean).join(' ').trim() ||
+      str(row.name || row.patient_name),
     email: str(row.email),
     phone: str(row.phone || row.mobile_number),
     address,
+    locality: localityOf(row),
+    location_type: locationTypeOf(row),
     age: row.age == null || row.age === '' ? null : Number(row.age),
     emergency_contact: str(row.emergency_contact || row.emergency_contact_name),
     emergency_phone: str(row.emergency_phone || row.emergency_contact_phone),
@@ -109,7 +136,18 @@ export const normalizePatient = (row = {}) => {
     registration_date: row.registration_date || row.created_at || '',
     updated_at: row.updated_at || row.modified_at || '',
     registered_by: row.registered_by ?? null,
-    name: patientFullName({ first_name: first, last_name: last, email: row.email, id: row.id }),
+    documents_count: Number(
+      row.documents_count ?? row.document_count ?? row.emr_count ?? row.docs_count ?? 0,
+    ),
+    // Dropdown APIs often return { id, name } only — keep name/full_name/patient_name.
+    name: patientFullName({
+      first_name: first,
+      last_name: last,
+      full_name: row.full_name,
+      name: row.name || row.patient_name,
+      email: row.email,
+      id: row.id,
+    }),
   }
 }
 
@@ -122,12 +160,10 @@ export const buildPatientBody = (form = {}) => {
   const year_of_retirement =
     retireRaw === '' || retireRaw == null ? undefined : Number(retireRaw)
 
+  /** dashboard.mdc customer-master payload keys. */
   return cleanParams({
     first_name: str(form.first_name),
     last_name: str(form.last_name),
-    full_name:
-      str(form.full_name) ||
-      [form.first_name, form.last_name].map(str).filter(Boolean).join(' '),
     email: str(form.email),
     phone: str(form.phone || form.mobile_number),
     address: str(
@@ -138,8 +174,6 @@ export const buildPatientBody = (form = {}) => {
     age: Number.isFinite(age) ? age : undefined,
     emergency_contact: str(form.emergency_contact || form.emergency_contact_name),
     emergency_phone: str(form.emergency_phone || form.emergency_contact_phone),
-    emergency_contact_2: str(form.emergency_contact_2),
-    emergency_phone_2: str(form.emergency_phone_2),
     medical_conditions: str(form.medical_conditions || form.medical_history),
     allergies: str(form.allergies),
     present_health_condition: str(form.present_health_condition),
@@ -155,7 +189,6 @@ export const buildPatientBody = (form = {}) => {
     source: str(form.source),
     referred_by: str(form.referred_by),
     is_probono: Boolean(form.is_probono),
-    is_registration_fees_paid: Boolean(form.is_registration_fees_paid),
   })
 }
 
@@ -173,6 +206,8 @@ export const fetchPatients = async (
     isProbono,
     bloodGroup,
     isRegistrationFeesPaid,
+    locationType,
+    locality,
     ordering,
   } = {},
 ) => {
@@ -203,11 +238,21 @@ export const fetchPatients = async (
       is_probono: boolParam(isProbono),
       blood_group: bloodGroup || undefined,
       is_registration_fees_paid: boolParam(isRegistrationFeesPaid),
+      location_type: locationType || undefined,
+      locality: locality || undefined,
       ordering,
     }),
     ...tenantOpts(tenantSlug),
   })
-  const results = asList(data).map(normalizePatient)
+  let results = asList(data).map(normalizePatient)
+  if (locationType) {
+    const needle = String(locationType).toUpperCase()
+    results = results.filter((r) => String(r.location_type || '').toUpperCase() === needle)
+  }
+  if (locality) {
+    const needle = String(locality).toLowerCase()
+    results = results.filter((r) => String(r.locality || '').toLowerCase() === needle)
+  }
   return {
     count: Number(data?.count) || results.length,
     results,

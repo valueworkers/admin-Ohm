@@ -1,13 +1,16 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FiChevronDown,
   FiChevronRight,
+  FiDownload,
   FiEdit2,
   FiLoader,
   FiPlus,
   FiRefreshCw,
+  FiTrash2,
+  FiX,
 } from 'react-icons/fi'
+import HeaderFilter, { useHeaderFilterOutsideClose } from '../components/ui/HeaderFilter'
 import {
   BOOKING_ORDERING_OPTIONS,
   BOOKING_STATUS_FILTERS,
@@ -16,6 +19,9 @@ import {
   STATUS_TRANSITIONS,
   buildBookingEditBody,
   changePrimaryBookingStatus,
+  createPrimaryBooking,
+  createTernaryService,
+  deletePrimaryBooking,
   fetchPrimaryBookings,
   fetchSecondaryBookings,
   patchPrimaryAutoContinue,
@@ -23,13 +29,21 @@ import {
   patchSecondaryBooking,
   splitDatetime,
 } from '../api/billingBookings'
-import { fetchServicesDropdown } from '../api/catalog'
+import { fetchPackages } from '../api/billingCatalog'
+import { fetchServicesDropdown, fetchVenues } from '../api/catalog'
+import { fetchPatientsDropdown, patientFullName } from '../api/patients'
+import ColumnChooser from '../components/ui/ColumnChooser'
+import ConfirmDialog from '../components/ui/ConfirmDialog'
+import DraggableTh from '../components/ui/DraggableTh'
 import Modal from '../components/ui/Modal'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
 import { useAccess } from '../hooks/useAccess'
+import { useColumnOrder } from '../hooks/useColumnOrder'
+import { useColumnVisibility } from '../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../utils/errors'
+import { downloadExcelTable } from '../utils/exportExcel'
 import { resolveCatalogTenantSlug } from '../utils/tenantHeader'
 import {
   btnGhost,
@@ -61,7 +75,7 @@ const CUSTOMER_COLS = [
   { id: 'actions', label: 'Actions' },
 ]
 
-/** Orders column order — different layout, same fields. */
+/** Orders summary table columns. */
 const ORDERS_COLS = [
   { id: 'orderId', label: 'Order ID' },
   { id: 'patientId', label: 'Patient ID' },
@@ -77,90 +91,54 @@ const ORDERS_COLS = [
   { id: 'locality', label: 'Locality' },
   { id: 'location', label: 'Location' },
   { id: 'emergency', label: 'Emergency Contact' },
-  { id: 'autoRenew', label: 'Auto-renew' },
   { id: 'actions', label: 'Actions' },
 ]
 
-const HeaderFilter = ({
-  label,
-  active,
-  open,
-  onToggle,
-  options,
-  value,
-  onChange,
-  menuRef,
-}) => {
-  const btnRef = useRef(null)
-  const [pos, setPos] = useState({ top: 0, left: 0 })
+/** Secondary periods subtable columns. */
+const SECONDARY_COLS = [
+  { id: 'orderId', label: 'Order ID' },
+  { id: 'serviceName', label: 'Service' },
+  { id: 'packageName', label: 'Package' },
+  { id: 'location', label: 'Location' },
+  { id: 'start', label: 'Start Date' },
+  { id: 'end', label: 'End Date' },
+  { id: 'createdAt', label: 'Created Date' },
+  { id: 'modifiedAt', label: 'Modified Date' },
+  { id: 'status', label: 'Status' },
+  { id: 'actions', label: 'Actions' },
+]
 
-  useLayoutEffect(() => {
-    if (!open || !btnRef.current) return
-    const rect = btnRef.current.getBoundingClientRect()
-    setPos({ top: rect.bottom + 4, left: rect.left })
-  }, [open])
+const emptyCreate = () => ({
+  step: 1,
+  patientId: '',
+  patientLabel: '',
+  bookingType: 'IN_HOUSE',
+  packageId: '',
+  venueId: '',
+  clientAddress: '',
+  startDate: '',
+  startTime: '09:00',
+  endDate: '',
+  endTime: '18:00',
+  discountAmount: '0.00',
+  premiumAmount: '0.00',
+  autoContinue: false,
+  notes: '',
+})
 
-  return (
-    <div className="inline-flex items-center">
-      <button
-        ref={btnRef}
-        type="button"
-        data-header-filter=""
-        className={`inline-flex items-center gap-0.5 rounded px-0.5 py-0.5 text-left text-xs font-semibold uppercase tracking-wide transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/30 ${
-          active ? 'text-brand-700' : 'text-stone-500'
-        }`}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        onClick={(e) => {
-          e.stopPropagation()
-          onToggle()
-        }}
-      >
-        <span>{label}</span>
-        <FiChevronDown
-          className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''} ${
-            active ? 'text-brand-600' : 'text-stone-400'
-          }`}
-          aria-hidden
-        />
-      </button>
-      {open && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              ref={menuRef}
-              className="fixed z-120 max-h-56 min-w-[160px] overflow-y-auto rounded-lg border border-stone-200 bg-white py-1 shadow-lg"
-              style={{ top: pos.top, left: pos.left }}
-              role="listbox"
-            >
-              {options.map((opt) => {
-                const selected = String(value) === String(opt.value)
-                return (
-                  <button
-                    key={opt.value === '' ? '__all__' : String(opt.value)}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className={`flex w-full px-3 py-1.5 text-left text-xs font-medium transition-colors ${
-                      selected
-                        ? 'bg-brand-50 text-brand-800'
-                        : 'text-stone-700 hover:bg-stone-50'
-                    }`}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onChange(opt.value)
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                )
-              })}
-            </div>,
-            document.body,
-          )
-        : null}
-    </div>
-  )
-}
+const emptyServiceForm = () => ({
+  bookingId: '',
+  label: '',
+  serviceId: '',
+  packageId: '',
+  venueId: '',
+  startDate: '',
+  startTime: '09:00',
+  endDate: '',
+  endTime: '18:00',
+  discountAmount: '0.00',
+  premiumAmount: '0.00',
+})
 
 const ORDER_TABS = [
   { id: 'past', label: 'Past', flag: 'pastOrder' },
@@ -196,8 +174,10 @@ const fmtDate = (value) => {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
-const cell = 'px-3 py-2.5'
-const th = 'px-3 py-2.5 text-left whitespace-nowrap'
+const cell = 'px-2 py-1.5 text-xs'
+const th = 'px-2 py-1.5 text-left text-xs whitespace-nowrap'
+const denseField =
+  'h-8 w-full rounded-md border border-stone-300 bg-white px-2 text-xs text-stone-800 placeholder:text-stone-400 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500/20 disabled:cursor-not-allowed disabled:bg-stone-100'
 const trunc = (extra = '') => `${cell} max-w-[160px] truncate ${extra}`
 
 const emptyEdit = () => ({
@@ -251,14 +231,61 @@ const OpsBookingPage = () => {
 
   const [editForm, setEditForm] = useState(null)
   const [savingEdit, setSavingEdit] = useState(false)
-  const [statusTarget, setStatusTarget] = useState(null)
-  const [statusValue, setStatusValue] = useState('')
-  const [savingStatus, setSavingStatus] = useState(false)
+  const [openStatusId, setOpenStatusId] = useState(null)
+  const [savingStatusId, setSavingStatusId] = useState('')
   const [togglingRenew, setTogglingRenew] = useState('')
   const [openHeaderFilter, setOpenHeaderFilter] = useState(null)
   const headerFilterRef = useRef(null)
 
-  const columns = viewMode === 'orders' ? ORDERS_COLS : CUSTOMER_COLS
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createForm, setCreateForm] = useState(emptyCreate)
+  const [creating, setCreating] = useState(false)
+  const [patientOptions, setPatientOptions] = useState([])
+  const [patientQuery, setPatientQuery] = useState('')
+  const [packages, setPackages] = useState([])
+  const [venues, setVenues] = useState([])
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const [serviceForm, setServiceForm] = useState(null)
+  const [savingService, setSavingService] = useState(false)
+
+  const allColumnDefs = viewMode === 'orders' ? ORDERS_COLS : CUSTOMER_COLS
+  const customerColIds = useMemo(() => CUSTOMER_COLS.map((c) => c.id), [])
+  const ordersColIds = useMemo(() => ORDERS_COLS.map((c) => c.id), [])
+  const columnIds = viewMode === 'orders' ? ordersColIds : customerColIds
+  const defaultVisible = columnIds
+  const customerVisibility = useColumnVisibility(
+    'sc_ops_booking_customers_cols_v1',
+    customerColIds,
+    customerColIds,
+  )
+  const ordersVisibility = useColumnVisibility(
+    'sc_ops_booking_orders_cols_v1',
+    ordersColIds,
+    ordersColIds,
+  )
+  const { visibleIds, toggleColumn, showAll, showDefault } =
+    viewMode === 'orders' ? ordersVisibility : customerVisibility
+  const customerOrder = useColumnOrder('sc_ops_booking_customers_order_v1', customerColIds)
+  const ordersOrder = useColumnOrder('sc_ops_booking_orders_order_v1', ordersColIds)
+  const secondaryColIds = SECONDARY_COLS.map((c) => c.id)
+  const secondaryOrder = useColumnOrder('sc_ops_booking_secondary_order_v1', secondaryColIds)
+  const { columnOrder, moveColumn } = viewMode === 'orders' ? ordersOrder : customerOrder
+  const secondaryColumns = useMemo(
+    () =>
+      secondaryOrder.columnOrder
+        .map((id) => SECONDARY_COLS.find((c) => c.id === id))
+        .filter(Boolean),
+    [secondaryOrder.columnOrder],
+  )
+  const columns = useMemo(
+    () =>
+      columnOrder
+        .filter((id) => visibleIds.includes(id) || id === 'actions')
+        .map((id) => allColumnDefs.find((c) => c.id === id))
+        .filter(Boolean),
+    [columnOrder, visibleIds, allColumnDefs],
+  )
   const colSpan = columns.length + 1
 
   const serviceFilterOptions = useMemo(
@@ -282,17 +309,7 @@ const OpsBookingPage = () => {
     [],
   )
 
-  useEffect(() => {
-    if (!openHeaderFilter) return undefined
-    const onDoc = (e) => {
-      const t = e.target
-      if (headerFilterRef.current?.contains(t)) return
-      if (t?.closest?.('[data-header-filter]')) return
-      setOpenHeaderFilter(null)
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [openHeaderFilter])
+  useHeaderFilterOutsideClose(openHeaderFilter, setOpenHeaderFilter, headerFilterRef)
 
   const sharedFilters = useMemo(
     () => ({
@@ -533,28 +550,30 @@ const OpsBookingPage = () => {
     }
   }
 
-  const openStatus = (row) => {
-    const next = STATUS_TRANSITIONS[String(row.status || '').toUpperCase()] || []
-    setStatusTarget(row)
-    setStatusValue(next[0] || '')
-  }
-
-  const submitStatus = async (e) => {
-    e.preventDefault()
-    if (!statusTarget || !statusValue || !tenantSlug) return
-    setSavingStatus(true)
+  const changeStatusInline = async (row, nextStatus) => {
+    if (!tenantSlug || !canWrite || !nextStatus) {
+      setOpenStatusId(null)
+      return
+    }
+    if (String(nextStatus).toUpperCase() === String(row.status || '').toUpperCase()) {
+      setOpenStatusId(null)
+      return
+    }
+    setSavingStatusId(row.id)
     try {
-      await changePrimaryBookingStatus(tenantSlug, statusTarget.id, statusValue)
-      setStatus({ type: 'success', message: `Status set to ${statusValue}.` })
-      setStatusTarget(null)
-      await loadPrimary()
+      await changePrimaryBookingStatus(tenantSlug, row.id, nextStatus)
+      setRows((prev) =>
+        prev.map((r) => (r.id === row.id ? { ...r, status: nextStatus } : r)),
+      )
+      setStatus({ type: 'success', message: `Status set to ${nextStatus}.` })
+      setOpenStatusId(null)
     } catch (err) {
       setStatus({
         type: 'error',
         message: apiErrorMessage(err, 'Could not change status.'),
       })
     } finally {
-      setSavingStatus(false)
+      setSavingStatusId('')
     }
   }
 
@@ -594,9 +613,192 @@ const OpsBookingPage = () => {
     if (viewMode === 'orders') setOrdersTab('present')
   }
 
-  const statusChoices = statusTarget
-    ? STATUS_TRANSITIONS[String(statusTarget.status || '').toUpperCase()] || []
-    : []
+  const loadCreateLookups = useCallback(async () => {
+    if (!tenantSlug) return
+    try {
+      const [pkgs, venueData] = await Promise.all([
+        fetchPackages(tenantSlug, { pageSize: 200 }),
+        fetchVenues(tenantSlug, { pageSize: 100 }),
+      ])
+      setPackages(pkgs || [])
+      setVenues(Array.isArray(venueData) ? venueData : [])
+    } catch {
+      setPackages([])
+      setVenues([])
+    }
+  }, [tenantSlug])
+
+  const searchPatients = useCallback(
+    async (q) => {
+      if (!tenantSlug) return
+      try {
+        const list = await fetchPatientsDropdown(tenantSlug, { search: q || undefined })
+        setPatientOptions(list.slice(0, 40))
+      } catch {
+        setPatientOptions([])
+      }
+    },
+    [tenantSlug],
+  )
+
+  const openCreate = () => {
+    setCreateForm(emptyCreate())
+    setPatientQuery('')
+    setCreateOpen(true)
+    loadCreateLookups()
+    searchPatients('')
+  }
+
+  const submitCreate = async (e) => {
+    e.preventDefault()
+    if (!tenantSlug || !canWrite) return
+    if (createForm.step === 1) {
+      if (!createForm.patientId) {
+        setStatus({ type: 'error', message: 'Select a patient.' })
+        return
+      }
+      if (!createForm.bookingType) {
+        setStatus({ type: 'error', message: 'Select a booking type.' })
+        return
+      }
+      setCreateForm((f) => ({ ...f, step: 2 }))
+      return
+    }
+    if (!createForm.packageId) {
+      setStatus({ type: 'error', message: 'Package is required.' })
+      return
+    }
+    if (!createForm.startDate || !createForm.endDate) {
+      setStatus({ type: 'error', message: 'Start and end dates are required.' })
+      return
+    }
+    const isClient =
+      createForm.bookingType === 'CLIENT_SIDE' || createForm.bookingType === 'AT_HOME'
+    if (!isClient && !createForm.venueId) {
+      setStatus({ type: 'error', message: 'Venue is required for this booking type.' })
+      return
+    }
+    if (isClient && !createForm.clientAddress.trim()) {
+      setStatus({ type: 'error', message: 'Client address is required.' })
+      return
+    }
+    setCreating(true)
+    try {
+      await createPrimaryBooking(tenantSlug, createForm)
+      setStatus({ type: 'success', message: 'Booking created.' })
+      setCreateOpen(false)
+      setCreateForm(emptyCreate())
+      await loadPrimary()
+    } catch (err) {
+      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not create booking.') })
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!tenantSlug || !deleteTarget) return
+    setDeleting(true)
+    try {
+      await deletePrimaryBooking(tenantSlug, deleteTarget.id)
+      setStatus({ type: 'success', message: 'Booking deleted.' })
+      setDeleteTarget(null)
+      await loadPrimary()
+    } catch (err) {
+      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not delete booking.') })
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const openAddService = (row) => {
+    const start = splitDatetime(row.startDatetime)
+    const end = splitDatetime(row.endDatetime)
+    setServiceForm({
+      ...emptyServiceForm(),
+      bookingId: row.id,
+      label: row.orderId || row.patientName || row.id,
+      venueId: row.venue != null ? String(row.venue) : '',
+      startDate: start.date,
+      startTime: start.time || '09:00',
+      endDate: end.date,
+      endTime: end.time || '18:00',
+      packageId: row.packageId != null ? String(row.packageId) : '',
+      serviceId: row.serviceId != null ? String(row.serviceId) : '',
+    })
+    loadCreateLookups()
+  }
+
+  const submitAddService = async (e) => {
+    e.preventDefault()
+    if (!tenantSlug || !serviceForm) return
+    if (!serviceForm.serviceId || !serviceForm.packageId) {
+      setStatus({ type: 'error', message: 'Service and package are required.' })
+      return
+    }
+    setSavingService(true)
+    try {
+      await createTernaryService(tenantSlug, serviceForm.bookingId, serviceForm)
+      setStatus({ type: 'success', message: 'Service line added.' })
+      setServiceForm(null)
+      await loadPrimary()
+      if (expandedId === serviceForm.bookingId) await loadSecondary(serviceForm.bookingId)
+    } catch (err) {
+      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not add service.') })
+    } finally {
+      setSavingService(false)
+    }
+  }
+
+  const downloadExcel = () => {
+    const cols = columns.filter((c) => c.id !== 'actions')
+    const header = cols.map((c) => c.label)
+    const valueOf = (colId, row) => {
+      switch (colId) {
+        case 'orderId':
+          return row.orderId
+        case 'patientName':
+          return row.patientName
+        case 'patientId':
+          return row.patientId
+        case 'phone':
+          return row.phone
+        case 'age':
+          return row.age
+        case 'packageName':
+          return row.packageName
+        case 'serviceName':
+          return row.serviceName
+        case 'locationType':
+          return locationLabel(row.locationType)
+        case 'locality':
+          return row.locality
+        case 'location':
+          return row.location
+        case 'start':
+          return fmtDate(row.startDatetime)
+        case 'end':
+          return fmtDate(row.endDatetime)
+        case 'createdAt':
+          return fmtDate(row.createdAt)
+        case 'modifiedAt':
+          return fmtDate(row.modifiedAt)
+        case 'status':
+          return row.status
+        case 'autoRenew':
+          return row.autoContinue ? 'Yes' : 'No'
+        case 'emergency':
+          return row.emergencyDisplay
+        default:
+          return row[colId] ?? ''
+      }
+    }
+    downloadExcelTable(
+      `bookings-${tenantSlug || 'export'}`,
+      header,
+      rows.map((row) => cols.map((c) => valueOf(c.id, row))),
+    )
+  }
 
   const renderPrimaryCell = (colId, row, locality, nextStatuses) => {
     switch (colId) {
@@ -656,7 +858,11 @@ const OpsBookingPage = () => {
         )
       case 'location':
         return (
-          <td key={colId} className={trunc()} title={row.location}>
+          <td
+            key={colId}
+            className={`${cell} max-w-[220px] whitespace-normal break-words`}
+            title={row.location}
+          >
             {row.location || '—'}
           </td>
         )
@@ -672,16 +878,65 @@ const OpsBookingPage = () => {
             {fmtDate(row.endDatetime)}
           </td>
         )
-      case 'status':
+      case 'createdAt':
         return (
-          <td key={colId} className={cell}>
-            <span
-              className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${statusChip(row.status)}`}
-            >
-              {row.status || '—'}
-            </span>
+          <td key={colId} className={`${cell} whitespace-nowrap`}>
+            {fmtDate(row.createdAt)}
           </td>
         )
+      case 'modifiedAt':
+        return (
+          <td key={colId} className={`${cell} whitespace-nowrap`}>
+            {fmtDate(row.modifiedAt)}
+          </td>
+        )
+      case 'status': {
+        const label = row.status ? String(row.status).replace(/_/g, ' ') : '—'
+        const chip = statusChip(row.status)
+        const busy = savingStatusId === row.id
+        const canEditStatus = canWrite && nextStatuses.length > 0
+        const open = openStatusId === row.id
+        return (
+          <td key={colId} className={`${cell} whitespace-nowrap`}>
+            {open && canEditStatus ? (
+              <select
+                autoFocus
+                disabled={busy}
+                aria-label="Change status"
+                className={`min-w-[120px] rounded border border-stone-300 px-1.5 py-0.5 text-xs font-medium ${chip} ${busy ? 'opacity-50' : ''}`}
+                defaultValue=""
+                onBlur={() => {
+                  if (!busy) setOpenStatusId(null)
+                }}
+                onChange={(e) => changeStatusInline(row, e.target.value)}
+              >
+                <option value="">Select status…</option>
+                {nextStatuses.map((s) => (
+                  <option key={s} value={s}>
+                    {String(s).replace(/_/g, ' ')}
+                  </option>
+                ))}
+              </select>
+            ) : canEditStatus ? (
+              <button
+                type="button"
+                disabled={busy}
+                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-xs font-medium underline decoration-dotted hover:opacity-80 disabled:opacity-50 ${chip}`}
+                onClick={() => setOpenStatusId(row.id)}
+                title="Change status"
+              >
+                {busy ? <FiLoader className="h-3 w-3 animate-spin" aria-hidden /> : null}
+                {label}
+                <FiChevronDown className="h-3 w-3 opacity-70" aria-hidden />
+              </button>
+            ) : (
+              <span className={`inline-flex rounded px-1.5 py-0.5 text-xs font-medium ${chip}`}>
+                {label}
+              </span>
+            )}
+          </td>
+        )
+      }
       case 'autoRenew':
         return (
           <td key={colId} className={cell}>
@@ -724,13 +979,20 @@ const OpsBookingPage = () => {
                   Edit
                 </button>
               ) : null}
-              {canWrite && nextStatuses.length ? (
+              {canWrite ? (
+                <button type="button" className={btnGhost} onClick={() => openAddService(row)}>
+                  <FiPlus aria-hidden />
+                  Add service
+                </button>
+              ) : null}
+              {canWrite ? (
                 <button
                   type="button"
-                  className={btnGhost}
-                  onClick={() => openStatus(row)}
+                  className={`${btnGhost} text-rose-600 hover:bg-rose-50`}
+                  onClick={() => setDeleteTarget(row)}
+                  aria-label={`Delete booking ${row.orderId || row.id}`}
                 >
-                  Status
+                  <FiTrash2 aria-hidden />
                 </button>
               ) : null}
             </div>
@@ -742,25 +1004,56 @@ const OpsBookingPage = () => {
   }
 
   return (
-    <div className="space-y-4 min-w-0">
+    <div className="space-y-3 min-w-0">
       <PageHeader
         eyebrow="Operations"
         title="Booking"
-        description="Primary bookings with filters, sort, and secondary periods on expand."
         actions={
-          <button
-            type="button"
-            className={btnSecondary}
-            onClick={() => {
-              setStatus({ type: '', message: '' })
-              loadPrimary()
-              if (expandedId) loadSecondary(expandedId)
-            }}
-            disabled={!tenantSlug || loading}
-          >
-            <FiRefreshCw className={loading ? 'animate-spin' : ''} aria-hidden />
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canWrite ? (
+              <button
+                type="button"
+                className="inline-flex h-8 items-center gap-1 rounded-md bg-teal-600 px-2.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                onClick={openCreate}
+                disabled={!tenantSlug}
+              >
+                <FiPlus className="h-3.5 w-3.5" aria-hidden />
+                Create
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-700 px-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              onClick={() => {
+                try {
+                  downloadExcel()
+                  setStatus({ type: 'success', message: 'Exported bookings to Excel.' })
+                } catch (err) {
+                  setStatus({
+                    type: 'error',
+                    message: err?.message || 'Could not export bookings.',
+                  })
+                }
+              }}
+              disabled={!rows.length}
+            >
+              <FiDownload className="h-3.5 w-3.5" aria-hidden />
+              Export Excel
+            </button>
+            <button
+              type="button"
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-stone-300 bg-white px-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+              onClick={() => {
+                setStatus({ type: '', message: '' })
+                loadPrimary()
+                if (expandedId) loadSecondary(expandedId)
+              }}
+              disabled={!tenantSlug || loading}
+            >
+              <FiRefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden />
+              Refresh
+            </button>
+          </div>
         }
       />
 
@@ -769,9 +1062,9 @@ const OpsBookingPage = () => {
       ) : null}
       {status.message ? <StatusBanner type={status.type} message={status.message} /> : null}
 
-      <div className="space-y-3 rounded-xl border border-stone-200 bg-white p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-stone-200 p-0.5">
+      <div className="space-y-2 rounded-xl border border-stone-200 bg-white p-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="inline-flex rounded-md border border-stone-200 p-0.5">
             {[
               { id: 'customers', label: 'Customers' },
               { id: 'orders', label: 'Orders' },
@@ -779,7 +1072,7 @@ const OpsBookingPage = () => {
               <button
                 key={tab.id}
                 type="button"
-                className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
                   viewMode === tab.id
                     ? 'bg-ink text-white'
                     : 'text-stone-600 hover:bg-stone-50'
@@ -791,12 +1084,12 @@ const OpsBookingPage = () => {
             ))}
           </div>
           {viewMode === 'orders' ? (
-            <div className="inline-flex rounded-lg border border-stone-200 p-0.5">
+            <div className="inline-flex rounded-md border border-stone-200 p-0.5">
               {ORDER_TABS.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition-colors ${
                     ordersTab === tab.id
                       ? 'bg-brand-500 text-white'
                       : 'text-stone-600 hover:bg-stone-50'
@@ -805,7 +1098,7 @@ const OpsBookingPage = () => {
                 >
                   {tab.label}
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                    className={`rounded-full px-1.5 py-0 text-[10px] font-semibold tabular-nums ${
                       ordersTab === tab.id
                         ? 'bg-white/25 text-white'
                         : 'bg-stone-100 text-stone-600'
@@ -817,20 +1110,18 @@ const OpsBookingPage = () => {
               ))}
             </div>
           ) : null}
-          <span className="ml-auto text-xs text-stone-500">
+          <span className="ml-auto text-[11px] text-stone-500">
             {count ? `${rows.length} of ${count}` : '0'}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="min-w-[180px] flex-1">
-            <label className={labelClass} htmlFor="ops-booking-search">
-              Search
-            </label>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="relative min-w-[200px] flex-1">
             <input
               id="ops-booking-search"
-              className={fieldClass}
-              placeholder="Name, phone, id…"
+              className={`${denseField} pr-7`}
+              placeholder="Search name, phone, id..."
+              aria-label="Search bookings"
               value={searchDraft}
               onChange={(e) => setSearchDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -838,85 +1129,87 @@ const OpsBookingPage = () => {
               }}
               disabled={!tenantSlug}
             />
+            {searchDraft || search ? (
+              <button
+                type="button"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-stone-400 hover:text-stone-700"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchDraft('')
+                  setSearch('')
+                }}
+              >
+                <FiX className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            ) : null}
           </div>
-          <div className="w-[140px]">
-            <label className={labelClass} htmlFor="ops-booking-start">
-              Start date
-            </label>
-            <input
-              id="ops-booking-start"
-              type="date"
-              className={fieldClass}
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              disabled={!tenantSlug}
-            />
-          </div>
-          <div className="w-[140px]">
-            <label className={labelClass} htmlFor="ops-booking-end">
-              End date
-            </label>
-            <input
-              id="ops-booking-end"
-              type="date"
-              className={fieldClass}
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              disabled={!tenantSlug}
-            />
-          </div>
-          <div className="w-[170px]">
-            <label className={labelClass} htmlFor="ops-booking-sort">
-              Sort
-            </label>
-            <select
-              id="ops-booking-sort"
-              className={fieldClass}
-              value={ordering}
-              onChange={(e) => setOrdering(e.target.value)}
-              disabled={!tenantSlug}
-            >
-              {BOOKING_ORDERING_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="w-[100px]">
-            <label className={labelClass} htmlFor="ops-booking-rows">
-              Rows
-            </label>
-            <select
-              id="ops-booking-rows"
-              className={fieldClass}
-              value={pageSize}
-              onChange={(e) => setPageSize(Number(e.target.value) || 20)}
-              disabled={!tenantSlug}
-            >
-              {PAGE_SIZE_OPTIONS.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="button"
-            className={btnSecondary}
-            onClick={() => setSearch(searchDraft.trim())}
+          <input
+            id="ops-booking-start"
+            type="date"
+            className={`${denseField} !w-[132px]`}
+            aria-label="Starting date"
+            title="Starting date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            disabled={!tenantSlug}
+          />
+          <input
+            id="ops-booking-end"
+            type="date"
+            className={`${denseField} !w-[132px]`}
+            aria-label="Ending date"
+            title="Ending date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            disabled={!tenantSlug}
+          />
+          <select
+            id="ops-booking-sort"
+            className={`${denseField} !w-[170px]`}
+            aria-label="Sort"
+            value={ordering}
+            onChange={(e) => setOrdering(e.target.value)}
             disabled={!tenantSlug}
           >
-            Search
-          </button>
+            {BOOKING_ORDERING_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <select
+            id="ops-booking-rows"
+            className={`${denseField} !w-[72px]`}
+            aria-label="Rows"
+            title="Rows"
+            value={pageSize}
+            onChange={(e) => setPageSize(Number(e.target.value) || 20)}
+            disabled={!tenantSlug}
+          >
+            {PAGE_SIZE_OPTIONS.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
-            className={btnGhost}
+            className="inline-flex h-8 items-center rounded-md border border-stone-200 bg-white px-2 text-xs font-medium text-stone-600 hover:bg-stone-50 disabled:opacity-50"
             onClick={clearFilters}
             disabled={!tenantSlug}
           >
             Clear
           </button>
+          <div className="ml-auto [&_button]:!h-8 [&_button]:!min-h-0 [&_button]:!px-2 [&_button]:!py-0 [&_button]:!text-xs">
+            <ColumnChooser
+              columns={allColumnDefs.filter((c) => c.id !== 'actions')}
+              visibleIds={visibleIds}
+              onToggle={(id) => toggleColumn(id, { minVisible: 2 })}
+              onShowAll={showAll}
+              onShowDefault={showDefault}
+              buttonLabel="Columns"
+            />
+          </div>
         </div>
       </div>
 
@@ -936,82 +1229,80 @@ const OpsBookingPage = () => {
       ) : (
         <div className={`${tableWrapClass} min-w-0`}>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1700px] text-sm">
+            <table className="w-full min-w-[1700px] text-xs">
               <thead className={tableHeadClass}>
                 <tr>
-                  <th className="w-10 px-2 py-2.5" scope="col">
+                  <th className="w-8 px-1.5 py-1.5" scope="col">
                     <span className="sr-only">Expand</span>
                   </th>
                   {columns.map((col) => {
+                    let headerInner = col.label
                     if (col.filter === 'service') {
-                      return (
-                        <th key={col.id} className={th}>
-                          <HeaderFilter
-                            label={col.label}
-                            active={Boolean(serviceId)}
-                            open={openHeaderFilter === 'service'}
-                            onToggle={() =>
-                              setOpenHeaderFilter((v) => (v === 'service' ? null : 'service'))
-                            }
-                            options={serviceFilterOptions}
-                            value={serviceId}
-                            onChange={(next) => {
-                              setServiceId(next)
-                              setOpenHeaderFilter(null)
-                            }}
-                            menuRef={headerFilterRef}
-                          />
-                        </th>
+                      headerInner = (
+                        <HeaderFilter
+                          label={col.label}
+                          active={Boolean(serviceId)}
+                          open={openHeaderFilter === 'service'}
+                          onToggle={() =>
+                            setOpenHeaderFilter((v) => (v === 'service' ? null : 'service'))
+                          }
+                          options={serviceFilterOptions}
+                          value={serviceId}
+                          onChange={(next) => {
+                            setServiceId(next)
+                            setOpenHeaderFilter(null)
+                          }}
+                          menuRef={headerFilterRef}
+                        />
                       )
-                    }
-                    if (col.filter === 'locationType') {
-                      return (
-                        <th key={col.id} className={th}>
-                          <HeaderFilter
-                            label={col.label}
-                            active={bookingType !== 'ALL'}
-                            open={openHeaderFilter === 'locationType'}
-                            onToggle={() =>
-                              setOpenHeaderFilter((v) =>
-                                v === 'locationType' ? null : 'locationType',
-                              )
-                            }
-                            options={locationFilterOptions}
-                            value={bookingType}
-                            onChange={(next) => {
-                              setBookingType(next)
-                              setOpenHeaderFilter(null)
-                            }}
-                            menuRef={headerFilterRef}
-                          />
-                        </th>
+                    } else if (col.filter === 'locationType') {
+                      headerInner = (
+                        <HeaderFilter
+                          label={col.label}
+                          active={bookingType !== 'ALL'}
+                          open={openHeaderFilter === 'locationType'}
+                          onToggle={() =>
+                            setOpenHeaderFilter((v) =>
+                              v === 'locationType' ? null : 'locationType',
+                            )
+                          }
+                          options={locationFilterOptions}
+                          value={bookingType}
+                          onChange={(next) => {
+                            setBookingType(next)
+                            setOpenHeaderFilter(null)
+                          }}
+                          menuRef={headerFilterRef}
+                        />
                       )
-                    }
-                    if (col.filter === 'status') {
-                      return (
-                        <th key={col.id} className={th}>
-                          <HeaderFilter
-                            label={col.label}
-                            active={statusFilter !== 'ALL'}
-                            open={openHeaderFilter === 'status'}
-                            onToggle={() =>
-                              setOpenHeaderFilter((v) => (v === 'status' ? null : 'status'))
-                            }
-                            options={statusFilterOptions}
-                            value={statusFilter}
-                            onChange={(next) => {
-                              setStatusFilter(next)
-                              setOpenHeaderFilter(null)
-                            }}
-                            menuRef={headerFilterRef}
-                          />
-                        </th>
+                    } else if (col.filter === 'status') {
+                      headerInner = (
+                        <HeaderFilter
+                          label={col.label}
+                          active={statusFilter !== 'ALL'}
+                          open={openHeaderFilter === 'status'}
+                          onToggle={() =>
+                            setOpenHeaderFilter((v) => (v === 'status' ? null : 'status'))
+                          }
+                          options={statusFilterOptions}
+                          value={statusFilter}
+                          onChange={(next) => {
+                            setStatusFilter(next)
+                            setOpenHeaderFilter(null)
+                          }}
+                          menuRef={headerFilterRef}
+                        />
                       )
                     }
                     return (
-                      <th key={col.id} className={th}>
-                        {col.label}
-                      </th>
+                      <DraggableTh
+                        key={col.id}
+                        id={col.id}
+                        onReorder={moveColumn}
+                        className={th}
+                      >
+                        {headerInner}
+                      </DraggableTh>
                     )
                   })}
                 </tr>
@@ -1028,10 +1319,10 @@ const OpsBookingPage = () => {
                   return (
                     <Fragment key={row.id}>
                       <tr className="border-t border-stone-100 hover:bg-slate-50">
-                        <td className="px-2 py-2.5">
+                        <td className="px-1.5 py-1.5">
                           <button
                             type="button"
-                            className={`${btnGhost} !p-1.5`}
+                            className={`${btnGhost} !p-1`}
                             aria-label={
                               open
                                 ? `Collapse secondary for ${row.orderId || row.id}`
@@ -1041,9 +1332,9 @@ const OpsBookingPage = () => {
                             onClick={() => toggleExpand(row.id)}
                           >
                             {open ? (
-                              <FiChevronDown className="h-4 w-4" aria-hidden />
+                              <FiChevronDown className="h-3.5 w-3.5" aria-hidden />
                             ) : (
-                              <FiPlus className="h-4 w-4" aria-hidden />
+                              <FiPlus className="h-3.5 w-3.5" aria-hidden />
                             )}
                           </button>
                         </td>
@@ -1053,10 +1344,10 @@ const OpsBookingPage = () => {
                       </tr>
                       {open ? (
                         <tr className="bg-stone-50/80">
-                          <td colSpan={colSpan} className="px-4 py-3">
-                            <div className="rounded-lg border border-stone-200 bg-white p-3">
-                              <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-stone-500">
-                                <FiChevronRight className="h-3.5 w-3.5" aria-hidden />
+                          <td colSpan={colSpan} className="px-3 py-2">
+                            <div className="rounded-lg border border-stone-200 bg-white p-2">
+                              <div className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-stone-500">
+                                <FiChevronRight className="h-3 w-3" aria-hidden />
                                 Secondary periods
                                 <span className="font-normal normal-case tracking-normal text-stone-400">
                                   · primary_order={row.id}
@@ -1087,16 +1378,16 @@ const OpsBookingPage = () => {
                                   <table className="min-w-[1100px] w-full text-sm">
                                     <thead>
                                       <tr className="text-left text-xs uppercase tracking-wide text-stone-500">
-                                        <th className="px-2 py-1.5 font-medium">Order ID</th>
-                                        <th className="px-2 py-1.5 font-medium">Service</th>
-                                        <th className="px-2 py-1.5 font-medium">Package</th>
-                                        <th className="px-2 py-1.5 font-medium">Location</th>
-                                        <th className="px-2 py-1.5 font-medium">Start</th>
-                                        <th className="px-2 py-1.5 font-medium">End</th>
-                                        <th className="px-2 py-1.5 font-medium">Created</th>
-                                        <th className="px-2 py-1.5 font-medium">Modified</th>
-                                        <th className="px-2 py-1.5 font-medium">Status</th>
-                                        <th className="px-2 py-1.5 font-medium">Actions</th>
+                                        {secondaryColumns.map((col) => (
+                                          <DraggableTh
+                                            key={col.id}
+                                            id={col.id}
+                                            onReorder={secondaryOrder.moveColumn}
+                                            className="!px-2 !py-1.5 text-xs font-medium uppercase tracking-wide text-stone-500"
+                                          >
+                                            {col.label}
+                                          </DraggableTh>
+                                        ))}
                                       </tr>
                                     </thead>
                                     <tbody>
@@ -1105,45 +1396,112 @@ const OpsBookingPage = () => {
                                           key={sec.id}
                                           className="border-t border-stone-100 text-stone-700"
                                         >
-                                          <td className="px-2 py-1.5 whitespace-nowrap">
-                                            {sec.orderId || '—'}
-                                          </td>
-                                          <td className="px-2 py-1.5">{sec.serviceName || '—'}</td>
-                                          <td className="px-2 py-1.5">{sec.packageName || '—'}</td>
-                                          <td className="px-2 py-1.5">{sec.location || '—'}</td>
-                                          <td className="px-2 py-1.5 whitespace-nowrap">
-                                            {fmtDate(sec.startDatetime)}
-                                          </td>
-                                          <td className="px-2 py-1.5 whitespace-nowrap">
-                                            {fmtDate(sec.endDatetime)}
-                                          </td>
-                                          <td className="px-2 py-1.5 whitespace-nowrap">
-                                            {fmtDate(sec.createdAt)}
-                                          </td>
-                                          <td className="px-2 py-1.5 whitespace-nowrap">
-                                            {fmtDate(sec.modifiedAt)}
-                                          </td>
-                                          <td className="px-2 py-1.5">
-                                            <span
-                                              className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${statusChip(sec.status)}`}
-                                            >
-                                              {sec.status || '—'}
-                                            </span>
-                                          </td>
-                                          <td className="px-2 py-1.5">
-                                            {canWrite ? (
-                                              <button
-                                                type="button"
-                                                className={btnGhost}
-                                                onClick={() => openEditSecondary(sec, row.id)}
-                                              >
-                                                <FiEdit2 aria-hidden />
-                                                Edit
-                                              </button>
-                                            ) : (
-                                              '—'
-                                            )}
-                                          </td>
+                                          {secondaryColumns.map((col) => {
+                                            switch (col.id) {
+                                              case 'orderId':
+                                                return (
+                                                  <td
+                                                    key={col.id}
+                                                    className="px-2 py-1.5 whitespace-nowrap"
+                                                  >
+                                                    {sec.orderId || '—'}
+                                                  </td>
+                                                )
+                                              case 'serviceName':
+                                                return (
+                                                  <td key={col.id} className="px-2 py-1.5">
+                                                    {sec.serviceName || '—'}
+                                                  </td>
+                                                )
+                                              case 'packageName':
+                                                return (
+                                                  <td key={col.id} className="px-2 py-1.5">
+                                                    {sec.packageName || '—'}
+                                                  </td>
+                                                )
+                                              case 'location':
+                                                return (
+                                                  <td
+                                                    key={col.id}
+                                                    className="max-w-[220px] px-2 py-1.5 whitespace-normal break-words"
+                                                    title={sec.location || ''}
+                                                  >
+                                                    {sec.location || '—'}
+                                                  </td>
+                                                )
+                                              case 'start':
+                                                return (
+                                                  <td
+                                                    key={col.id}
+                                                    className="px-2 py-1.5 whitespace-nowrap"
+                                                  >
+                                                    {fmtDate(sec.startDatetime)}
+                                                  </td>
+                                                )
+                                              case 'end':
+                                                return (
+                                                  <td
+                                                    key={col.id}
+                                                    className="px-2 py-1.5 whitespace-nowrap"
+                                                  >
+                                                    {fmtDate(sec.endDatetime)}
+                                                  </td>
+                                                )
+                                              case 'createdAt':
+                                                return (
+                                                  <td
+                                                    key={col.id}
+                                                    className="px-2 py-1.5 whitespace-nowrap"
+                                                  >
+                                                    {fmtDate(sec.createdAt)}
+                                                  </td>
+                                                )
+                                              case 'modifiedAt':
+                                                return (
+                                                  <td
+                                                    key={col.id}
+                                                    className="px-2 py-1.5 whitespace-nowrap"
+                                                  >
+                                                    {fmtDate(sec.modifiedAt)}
+                                                  </td>
+                                                )
+                                              case 'status':
+                                                return (
+                                                  <td key={col.id} className="px-2 py-1.5">
+                                                    <span
+                                                      className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${statusChip(sec.status)}`}
+                                                    >
+                                                      {sec.status || '—'}
+                                                    </span>
+                                                  </td>
+                                                )
+                                              case 'actions':
+                                                return (
+                                                  <td key={col.id} className="px-2 py-1.5">
+                                                    {canWrite ? (
+                                                      <button
+                                                        type="button"
+                                                        className={btnGhost}
+                                                        onClick={() =>
+                                                          openEditSecondary(sec, row.id)
+                                                        }
+                                                      >
+                                                        <FiEdit2 aria-hidden />
+                                                        Edit
+                                                      </button>
+                                                    ) : (
+                                                      '—'
+                                                    )}
+                                                  </td>
+                                                )
+                                              default:
+                                                return (
+                                                  <td key={col.id} className="px-2 py-1.5">
+                                                    —
+                                                  </td>
+                                                )
+                                            }
+                                          })}
                                         </tr>
                                       ))}
                                     </tbody>
@@ -1308,65 +1666,365 @@ const OpsBookingPage = () => {
       </Modal>
 
       <Modal
-        open={Boolean(statusTarget)}
-        title={`Change status · ${statusTarget?.orderId || statusTarget?.id || ''}`}
-        onClose={() => !savingStatus && setStatusTarget(null)}
+        open={createOpen}
+        title="Create new booking"
+        onClose={() => !creating && setCreateOpen(false)}
+        wide
         footer={
           <>
             <button
               type="button"
               className={btnSecondary}
-              onClick={() => setStatusTarget(null)}
-              disabled={savingStatus}
+              onClick={() => {
+                if (createForm.step === 2) setCreateForm((f) => ({ ...f, step: 1 }))
+                else setCreateOpen(false)
+              }}
+              disabled={creating}
+            >
+              {createForm.step === 2 ? 'Back' : 'Cancel'}
+            </button>
+            <button
+              type="submit"
+              form="ops-booking-create"
+              className={`${btnPrimary} !bg-teal-600 hover:!bg-teal-700`}
+              disabled={creating}
+            >
+              {creating ? 'Creating…' : createForm.step === 1 ? 'Continue' : 'Create booking'}
+            </button>
+          </>
+        }
+      >
+        <form id="ops-booking-create" className="space-y-4" onSubmit={submitCreate}>
+          {createForm.step === 1 ? (
+            <>
+              <div>
+                <label className={labelClass} htmlFor="create-patient-search">
+                  Patient *
+                </label>
+                <input
+                  id="create-patient-search"
+                  className={fieldClass}
+                  placeholder="Search and select patient…"
+                  value={patientQuery}
+                  onChange={(e) => {
+                    setPatientQuery(e.target.value)
+                    searchPatients(e.target.value)
+                  }}
+                />
+                <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-stone-200">
+                  {patientOptions.length === 0 ? (
+                    <p className="px-3 py-2 text-xs text-stone-500">No patients found.</p>
+                  ) : (
+                    patientOptions.map((p) => {
+                      const selected = String(createForm.patientId) === String(p.id)
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`flex w-full px-3 py-2 text-left text-sm ${
+                            selected ? 'bg-brand-50 text-brand-800' : 'hover:bg-stone-50'
+                          }`}
+                          onClick={() => {
+                            setCreateForm((f) => ({
+                              ...f,
+                              patientId: String(p.id),
+                              patientLabel: patientFullName(p),
+                            }))
+                            setPatientQuery(patientFullName(p))
+                          }}
+                        >
+                          {patientFullName(p)}
+                          {p.phone ? (
+                            <span className="ml-2 text-xs text-stone-500">{p.phone}</span>
+                          ) : null}
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="create-booking-type">
+                  Booking type *
+                </label>
+                <select
+                  id="create-booking-type"
+                  className={fieldClass}
+                  value={createForm.bookingType}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({ ...f, bookingType: e.target.value }))
+                  }
+                >
+                  <option value="IN_HOUSE">In House</option>
+                  <option value="OPD">OPD</option>
+                  <option value="CLIENT_SIDE">Client Location</option>
+                </select>
+              </div>
+            </>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2 text-sm text-stone-600">
+                {createForm.patientLabel} · {locationLabel(createForm.bookingType)}
+              </div>
+              <div className="sm:col-span-2">
+                <label className={labelClass} htmlFor="create-package">
+                  Package *
+                </label>
+                <select
+                  id="create-package"
+                  className={fieldClass}
+                  value={createForm.packageId}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, packageId: e.target.value }))}
+                  required
+                >
+                  <option value="">Select package…</option>
+                  {packages.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · ₹{p.price}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {createForm.bookingType === 'CLIENT_SIDE' ? (
+                <div className="sm:col-span-2">
+                  <label className={labelClass} htmlFor="create-client-address">
+                    Client address *
+                  </label>
+                  <input
+                    id="create-client-address"
+                    className={fieldClass}
+                    value={createForm.clientAddress}
+                    onChange={(e) =>
+                      setCreateForm((f) => ({ ...f, clientAddress: e.target.value }))
+                    }
+                    required
+                  />
+                </div>
+              ) : (
+                <div className="sm:col-span-2">
+                  <label className={labelClass} htmlFor="create-venue">
+                    Venue *
+                  </label>
+                  <select
+                    id="create-venue"
+                    className={fieldClass}
+                    value={createForm.venueId}
+                    onChange={(e) => setCreateForm((f) => ({ ...f, venueId: e.target.value }))}
+                    required
+                  >
+                    <option value="">Select venue…</option>
+                    {venues.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className={labelClass} htmlFor="create-start-date">
+                  Start date *
+                </label>
+                <input
+                  id="create-start-date"
+                  type="date"
+                  className={fieldClass}
+                  value={createForm.startDate}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, startDate: e.target.value }))}
+                  required
+                />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="create-end-date">
+                  End date *
+                </label>
+                <input
+                  id="create-end-date"
+                  type="date"
+                  className={fieldClass}
+                  value={createForm.endDate}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, endDate: e.target.value }))}
+                  required
+                />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="create-discount">
+                  Discount
+                </label>
+                <input
+                  id="create-discount"
+                  className={fieldClass}
+                  value={createForm.discountAmount}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({ ...f, discountAmount: e.target.value }))
+                  }
+                  inputMode="decimal"
+                />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="create-premium">
+                  Premium
+                </label>
+                <input
+                  id="create-premium"
+                  className={fieldClass}
+                  value={createForm.premiumAmount}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({ ...f, premiumAmount: e.target.value }))
+                  }
+                  inputMode="decimal"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className={labelClass} htmlFor="create-notes">
+                  Notes
+                </label>
+                <textarea
+                  id="create-notes"
+                  className={fieldClass}
+                  rows={2}
+                  value={createForm.notes}
+                  onChange={(e) => setCreateForm((f) => ({ ...f, notes: e.target.value }))}
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 text-sm text-stone-700 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  className="rounded border-stone-300 text-brand-600 focus:ring-brand-500"
+                  checked={createForm.autoContinue}
+                  onChange={(e) =>
+                    setCreateForm((f) => ({ ...f, autoContinue: e.target.checked }))
+                  }
+                />
+                Auto-renew
+              </label>
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(serviceForm)}
+        title={`Add service · ${serviceForm?.label || ''}`}
+        onClose={() => !savingService && setServiceForm(null)}
+        footer={
+          <>
+            <button
+              type="button"
+              className={btnSecondary}
+              onClick={() => setServiceForm(null)}
+              disabled={savingService}
             >
               Cancel
             </button>
             <button
               type="submit"
-              form="ops-booking-status"
+              form="ops-booking-add-service"
               className={btnPrimary}
-              disabled={savingStatus || !statusValue}
+              disabled={savingService}
             >
-              {savingStatus ? 'Updating…' : 'Update status'}
+              {savingService ? 'Saving…' : 'Add service'}
             </button>
           </>
         }
       >
-        {statusTarget ? (
-          <form id="ops-booking-status" className="space-y-3" onSubmit={submitStatus}>
-            <p className="text-sm text-stone-600">
-              Current:{' '}
-              <span
-                className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${statusChip(statusTarget.status)}`}
-              >
-                {statusTarget.status || '—'}
-              </span>
-            </p>
-            <div>
-              <label className={labelClass} htmlFor="ops-new-status">
-                New status
+        {serviceForm ? (
+          <form id="ops-booking-add-service" className="grid gap-3 sm:grid-cols-2" onSubmit={submitAddService}>
+            <div className="sm:col-span-2">
+              <label className={labelClass} htmlFor="add-svc-service">
+                Service *
               </label>
               <select
-                id="ops-new-status"
+                id="add-svc-service"
                 className={fieldClass}
-                value={statusValue}
-                onChange={(e) => setStatusValue(e.target.value)}
+                value={serviceForm.serviceId}
+                onChange={(e) => setServiceForm((f) => ({ ...f, serviceId: e.target.value }))}
                 required
               >
-                {!statusChoices.length ? (
-                  <option value="">No transitions available</option>
-                ) : (
-                  statusChoices.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))
-                )}
+                <option value="">Select service…</option>
+                {services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
               </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelClass} htmlFor="add-svc-package">
+                Package *
+              </label>
+              <select
+                id="add-svc-package"
+                className={fieldClass}
+                value={serviceForm.packageId}
+                onChange={(e) => setServiceForm((f) => ({ ...f, packageId: e.target.value }))}
+                required
+              >
+                <option value="">Select package…</option>
+                {packages.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · ₹{p.price}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className={labelClass} htmlFor="add-svc-venue">
+                Venue
+              </label>
+              <select
+                id="add-svc-venue"
+                className={fieldClass}
+                value={serviceForm.venueId}
+                onChange={(e) => setServiceForm((f) => ({ ...f, venueId: e.target.value }))}
+              >
+                <option value="">Select venue…</option>
+                {venues.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="add-svc-start">
+                Start date *
+              </label>
+              <input
+                id="add-svc-start"
+                type="date"
+                className={fieldClass}
+                value={serviceForm.startDate}
+                onChange={(e) => setServiceForm((f) => ({ ...f, startDate: e.target.value }))}
+                required
+              />
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="add-svc-end">
+                End date *
+              </label>
+              <input
+                id="add-svc-end"
+                type="date"
+                className={fieldClass}
+                value={serviceForm.endDate}
+                onChange={(e) => setServiceForm((f) => ({ ...f, endDate: e.target.value }))}
+                required
+              />
             </div>
           </form>
         ) : null}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete booking?"
+        message={`${deleteTarget?.orderId || deleteTarget?.patientName || 'This booking'} will be permanently deleted.`}
+        confirmLabel="Delete"
+        loading={deleting}
+        onConfirm={handleDelete}
+        onClose={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }

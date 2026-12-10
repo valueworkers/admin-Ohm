@@ -161,11 +161,15 @@ export const fetchAttendanceRecords = async (tenantSlug, params = {}) => {
 
 /** POST /api/payroll/attendance/ — log or update staff attendance */
 export const upsertAttendanceRecord = async (tenantSlug, form = {}) => {
+  /** dashboard.mdc attendance mark keys: user, date, status/status_code, reason */
+  const status = String(
+    form.statusId || form.status || form.status_code || form.statusCode || '',
+  ).trim()
   const body = {
     user: String(form.userId || form.user || '').trim(),
     date: String(form.date || '').slice(0, 10),
-    status: String(form.statusId || form.status || '').trim(),
-    duration: String(form.duration || '08:00:00').trim() || '08:00:00',
+    status,
+    status_code: status,
     reason: String(form.reason || '').trim() || 'Attendance marked',
   }
   if (!body.user) throw new Error('Employee is required.')

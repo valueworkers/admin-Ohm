@@ -22,11 +22,11 @@ export const FEATURE_CATALOG = [
   },
   {
     key: 'packages',
-    label: 'Locations & Packages',
+    label: 'Location & Package',
     description: 'Billing locations and pricing packages.',
     group: 'Catalog',
     core: true,
-    route: '/ops/packages',
+    route: '/ops/location-packages',
   },
   {
     key: 'resources',
@@ -39,7 +39,7 @@ export const FEATURE_CATALOG = [
   {
     key: 'emr',
     label: 'Document Manager',
-    description: 'Documents and file management for the tenant.',
+    description: 'Patient document folders and files.',
     group: 'Catalog',
     core: true,
     route: '/ops/emr',
@@ -119,7 +119,7 @@ export const FEATURE_CATALOG = [
   {
     key: 'payments',
     label: 'Collections',
-    description: 'Collections / payments for your organization.',
+    description: 'Customer payments and collections for your organization.',
     group: 'Operations',
     core: true,
     route: '/ops/payments',

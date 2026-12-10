@@ -21,7 +21,7 @@ import {
   terminateEmployee,
   updateEmployee,
 } from '../api/employees'
-import { fetchShifts } from '../api/shifts'
+import { fetchShiftsList } from '../api/shifts'
 import ShiftsManagerModal from '../components/ShiftsManagerModal'
 import ColumnChooser from '../components/ui/ColumnChooser'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
@@ -399,6 +399,7 @@ const EmployeesPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
   const [hasPrevious, setHasPrevious] = useState(false)
   const [activeFilter, setActiveFilter] = useState('ALL')
   const [categoryFilter, setCategoryFilter] = useState('')
+  const [roleFilter, setRoleFilter] = useState('')
   const [ordering, setOrdering] = useState('last_name')
   const [status, setStatus] = useState({ type: '', message: '' })
   const [selectedIds, setSelectedIds] = useState([])
@@ -447,7 +448,7 @@ const EmployeesPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
       return
     }
     try {
-      setShifts(await fetchShifts(tenantSlug))
+      setShifts(await fetchShiftsList(tenantSlug))
     } catch {
       setShifts([])
     }
@@ -491,6 +492,7 @@ const EmployeesPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
         q: search || undefined,
         isActive,
         category: categoryFilter || undefined,
+        role: roleFilter || undefined,
         ordering: ordering || 'last_name',
         page,
         pageSize,
@@ -511,7 +513,7 @@ const EmployeesPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
     } finally {
       setLoading(false)
     }
-  }, [tenantSlug, search, activeFilter, categoryFilter, ordering, page, pageSize])
+  }, [tenantSlug, search, activeFilter, categoryFilter, roleFilter, ordering, page, pageSize])
 
   useEffect(() => {
     load()
@@ -900,14 +902,9 @@ const EmployeesPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
         description="Tenant staff accounts."
       />
 
-      {tenantSlug ? (
-        <StatusBanner type="info" message={`X-Tenant: ${tenantSlug}`} />
-      ) : (
-        <StatusBanner
-          type="warning"
-          message="Select or activate a tenant first so X-Tenant can be sent."
-        />
-      )}
+      {!tenantSlug ? (
+        <StatusBanner type="warning" message="Select or activate a tenant first." />
+      ) : null}
       <StatusBanner type={status.type} message={status.message} />
 
       <div className="space-y-3 rounded-xl border border-stone-200 bg-white p-3">
@@ -1009,6 +1006,22 @@ const EmployeesPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
             {CATEGORIES.map((c) => (
               <option key={c} value={c}>
                 {c}
+              </option>
+            ))}
+          </select>
+          <select
+            className={`${fieldClass} !w-auto min-w-[140px] shrink-0`}
+            value={roleFilter}
+            onChange={(e) => {
+              setPage(1)
+              setRoleFilter(e.target.value)
+            }}
+            aria-label="Filter by emp role"
+          >
+            <option value="">All roles</option>
+            {ROLES.map((r) => (
+              <option key={r} value={r}>
+                {r.replace(/_/g, ' ')}
               </option>
             ))}
           </select>
@@ -1613,7 +1626,7 @@ const EmployeesPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
                     ))}
                   </select>
                   <p className="mt-1 text-xs text-stone-500">
-                    Loaded from GET /api/shifts/. Manage via the Shifts button.
+                    Loaded from GET /api/auth/shifts/. Manage via the Shifts button.
                   </p>
                 </div>
                 <div>

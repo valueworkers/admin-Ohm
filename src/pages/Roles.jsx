@@ -89,7 +89,7 @@ const Roles = () => {
     try {
       if (!superAdmin && !tenantSlug) {
         setGroups([])
-        setError('Activate a tenant first so X-Tenant can be sent.')
+        setError('Activate a tenant first.')
         return
       }
 
@@ -116,7 +116,7 @@ const Roles = () => {
   const loadPermissionCatalog = useCallback(async () => {
     if (!superAdmin && !tenantSlug) {
       setPermissions([])
-      setPermsError('Activate a tenant first so X-Tenant can be sent.')
+      setPermsError('Activate a tenant first.')
       return
     }
     setPermsLoading(true)
@@ -220,7 +220,7 @@ const Roles = () => {
       return
     }
     if (!canUseApi) {
-      setStatus({ type: 'error', message: 'Activate a tenant first so X-Tenant can be sent.' })
+      setStatus({ type: 'error', message: 'Activate a tenant first.' })
       return
     }
     setSaving(true)
@@ -295,7 +295,7 @@ const Roles = () => {
     const gid = String(memberGroupId || '').trim()
     const uid = String(addUserId || '').trim()
     if (!tenantSlug) {
-      setStatus({ type: 'error', message: 'Activate a tenant first so X-Tenant can be sent.' })
+      setStatus({ type: 'error', message: 'Activate a tenant first.' })
       return
     }
     if (!gid || !uid) {
@@ -342,8 +342,8 @@ const Roles = () => {
         title="Roles"
         description={
           superAdmin
-            ? 'Accounts → Groups (platform — no X-Tenant).'
-            : `Accounts → Groups for ${tenantSlug || 'your tenant'} (X-Tenant required).`
+            ? 'Manage platform roles and permissions.'
+            : 'Manage roles and permissions for your organization.'
         }
         actions={
           <div className="flex flex-wrap gap-2">
@@ -372,21 +372,7 @@ const Roles = () => {
       />
 
       {!superAdmin && !canUseApi ? (
-        <StatusBanner
-          type="warning"
-          message="Activate a tenant first so requests can include X-Tenant."
-        />
-      ) : null}
-
-      {!superAdmin && tenantSlug ? (
-        <StatusBanner type="info" message={`X-Tenant: ${tenantSlug}`} />
-      ) : null}
-
-      {superAdmin ? (
-        <StatusBanner
-          type="info"
-          message="Super Admin — /api/auth/groups/ and /api/auth/permissions/ without X-Tenant."
-        />
+        <StatusBanner type="warning" message="Activate a tenant first to manage roles." />
       ) : null}
 
       {status.message ? <StatusBanner type={status.type} message={status.message} /> : null}
@@ -417,7 +403,7 @@ const Roles = () => {
           {!error && !loading && !canUseApi ? (
             <EmptyState
               title="Tenant required"
-              hint="Activate a tenant so the X-Tenant slug can be sent."
+              hint="Activate a tenant to manage roles."
             />
           ) : null}
           {!error && !loading && canUseApi && groups.length === 0 ? (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { FiLoader, FiSearch } from 'react-icons/fi'
+import { FiDownload, FiLoader, FiSearch } from 'react-icons/fi'
 import { fetchEmployeePayroll, fetchSalaryTransactions } from '../api/payroll'
 import ColumnChooser from '../components/ui/ColumnChooser'
 import DraggableTh from '../components/ui/DraggableTh'
@@ -11,6 +11,7 @@ import { useAccess } from '../hooks/useAccess'
 import { useColumnOrder } from '../hooks/useColumnOrder'
 import { useColumnVisibility } from '../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../utils/errors'
+import { downloadExcelTable } from '../utils/exportExcel'
 import { resolveCatalogTenantSlug } from '../utils/tenantHeader'
 import {
   btnGhost,
@@ -73,6 +74,39 @@ const formatDateTime = (value) => {
 const formatLabel = (value) => {
   if (!value) return '—'
   return String(value).replace(/_/g, ' ')
+}
+
+const payoutCellText = (colId, row) => {
+  switch (colId) {
+    case 'name':
+      return row.name || ''
+    case 'empId':
+      return row.employeeId || ''
+    case 'email':
+      return row.email || ''
+    case 'phone':
+      return row.mobile || ''
+    case 'status':
+      return row.isActive == null ? '' : row.isActive ? 'Active' : 'Inactive'
+    case 'category':
+      return row.category || ''
+    case 'vendor':
+      return row.vendorName || ''
+    case 'basic':
+      return money(row.basicSalary)
+    case 'pf':
+      return money(row.pfAmount)
+    case 'esi':
+      return money(row.esiAmount)
+    case 'recentPayment':
+      return money(row.recentPayment)
+    case 'payoutMode':
+      return formatLabel(row.payoutMode)
+    case 'effectiveDate':
+      return formatDate(row.effectiveDate)
+    default:
+      return ''
+  }
 }
 
 const renderPayoutCell = (colId, row) => {
@@ -217,6 +251,26 @@ const StaffPayoutsPage = () => {
     loading: false,
     error: '',
   })
+  const [exportStatus, setExportStatus] = useState({ type: '', message: '' })
+
+  const exportExcel = () => {
+    try {
+      downloadExcelTable(
+        'staff-payouts',
+        visibleColumns.map((c) => c.label),
+        rows.map((row) => visibleColumns.map((c) => payoutCellText(c.id, row))),
+      )
+      setExportStatus({
+        type: 'success',
+        message: `Exported ${rows.length} staff row${rows.length === 1 ? '' : 's'} to Excel.`,
+      })
+    } catch (err) {
+      setExportStatus({
+        type: 'error',
+        message: err?.message || 'Could not export staff payouts.',
+      })
+    }
+  }
 
   const load = useCallback(async () => {
     if (!tenantSlug) {
@@ -305,6 +359,9 @@ const StaffPayoutsPage = () => {
       {!tenantSlug ? (
         <StatusBanner type="warning" message="Select a tenant to load staff payouts." />
       ) : null}
+      {exportStatus.message ? (
+        <StatusBanner type={exportStatus.type} message={exportStatus.message} />
+      ) : null}
       {!tenantSlug ? (
         <Panel>
           <EmptyState bare title="No tenant selected" hint="Choose a tenant to view payouts." />
@@ -337,6 +394,15 @@ const StaffPayoutsPage = () => {
               onShowAll={showAll}
               onShowDefault={showDefault}
             />
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              disabled={!rows.length || loading}
+              onClick={exportExcel}
+            >
+              <FiDownload className="h-4 w-4" aria-hidden />
+              Export Excel
+            </button>
             <label className="flex items-center gap-2 text-sm text-stone-600">
               <span className="sr-only">Rows per page</span>
               <select

@@ -10,7 +10,6 @@ import {
   FiInbox,
   FiLayers,
   FiMapPin,
-  FiNavigation,
   FiPackage,
   FiUsers,
   FiUserCheck,
@@ -34,6 +33,14 @@ import {
  * - `featureKey`: tenants only see the item if Super Admin enabled that permission
  */
 export const NAV_ITEMS = [
+  {
+    type: 'link',
+    to: '/table',
+    title: 'Table',
+    icon: FiGrid,
+    needsTenant: false,
+    superOnly: true,
+  },
   { type: 'link', to: '/', end: true, title: 'Home', icon: FiHome, needsTenant: false },
   {
     type: 'link',
@@ -95,16 +102,8 @@ export const NAV_ITEMS = [
       },
       {
         type: 'link',
-        to: '/ops/locations',
-        title: 'Locations',
-        icon: FiNavigation,
-        needsTenant: true,
-        featureKey: 'packages',
-      },
-      {
-        type: 'link',
-        to: '/ops/packages',
-        title: 'Packages',
+        to: '/ops/location-packages',
+        title: 'Location & Package',
         icon: FiPackage,
         needsTenant: true,
         featureKey: 'packages',

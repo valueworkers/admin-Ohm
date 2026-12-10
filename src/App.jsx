@@ -12,6 +12,8 @@ import OpsBookingPage from './pages/OpsBookingPage'
 import OpsLobbyPage from './pages/OpsLobbyPage'
 import PlatformBookingsPage from './pages/PlatformBookingsPage'
 import Dashboard from './pages/Dashboard'
+import SuperTablePage from './pages/SuperTablePage'
+import UnmappedPaymentsPage from './pages/UnmappedPaymentsPage'
 import EmployeesPage from './pages/EmployeesPage'
 import LocationsPage from './pages/LocationsPage'
 import PackagesPage from './pages/PackagesPage'
@@ -74,6 +76,8 @@ const App = () => (
           <Route path="platform/roles" element={<Navigate to="/roles" replace />} />
 
           <Route element={<RequireSuperAdmin />}>
+            <Route path="table" element={<SuperTablePage />} />
+            <Route path="bug-report" element={<Navigate to="/table" replace />} />
             <Route path="lobby" element={<Lobby />} />
             <Route path="tenants" element={<Tenants />} />
             <Route path="tenants/offboarded" element={<PlatformOffboarded />} />
@@ -102,10 +106,19 @@ const App = () => (
             <Route path="ops/customer-lobby" element={<Navigate to="/ops/lobby" replace />} />
             <Route path="ops/invoices/new" element={<SuperOnly to="/ops/invoices"><InvoiceCreatePage /></SuperOnly>} />
             <Route path="ops/invoices/:invoiceId/edit" element={<SuperOnly to="/ops/invoices"><InvoiceCreatePage /></SuperOnly>} />
-            <Route path="ops/invoices/:invoiceId" element={<SuperOnly to="/ops/invoices"><InvoiceDetailPage /></SuperOnly>} />
-            <Route path="ops/invoices" element={<ByRole sa={<InvoicesPage />} tenant={<TenantInvoicesPage />} />} />
+            <Route
+              path="ops/invoices/:invoiceId"
+              element={<SuperOnly to="/ops/invoices"><InvoiceDetailPage /></SuperOnly>}
+            />
+            <Route
+              path="ops/invoices"
+              element={<ByRole sa={<InvoicesPage />} tenant={<TenantInvoicesPage />} />}
+            />
             <Route path="ops/payments/:paymentId" element={<SuperOnly to="/ops/payments"><PaymentDetailPage /></SuperOnly>} />
-            <Route path="ops/payments" element={<ByRole sa={<PaymentsPage />} tenant={<TenantPaymentsPage />} />} />
+            <Route
+              path="ops/payments"
+              element={<ByRole sa={<PaymentsPage />} tenant={<TenantPaymentsPage />} />}
+            />
             <Route path="ops/expenses" element={<ExpensesPage />} />
           </Route>
 
@@ -121,7 +134,7 @@ const App = () => (
               <Route path="ops/analytics/attendance-master" element={<AttendanceMasterPage />} />
               <Route path="ops/analytics/reminders" element={<ModulePlaceholder />} />
               <Route path="ops/analytics/payment-master" element={<PaymentMasterPage />} />
-              <Route path="ops/analytics/unmapped-payments" element={<ModulePlaceholder />} />
+              <Route path="ops/analytics/unmapped-payments" element={<UnmappedPaymentsPage />} />
               <Route path="ops/staff/employees" element={<EmployeesPage />} />
               <Route path="ops/staff/attendance" element={<AttendancePage />} />
               <Route path="ops/staff/payroll" element={<PayrollPage />} />
@@ -130,9 +143,9 @@ const App = () => (
               <Route path="ops/customers" element={<PatientsPage />} />
               <Route path="ops/bookings" element={<Navigate to="/ops/booking" replace />} />
               <Route path="ops/inventory-management" element={<InventoryManagementPage />} />
-              <Route path="ops/locations" element={<LocationsPage />} />
-              <Route path="ops/packages" element={<PackagesPage />} />
-              <Route path="ops/location-packages" element={<Navigate to="/ops/packages" replace />} />
+              <Route path="ops/location-packages" element={<PackagesPage />} />
+              <Route path="ops/locations" element={<Navigate to="/ops/location-packages" replace />} />
+              <Route path="ops/packages" element={<Navigate to="/ops/location-packages" replace />} />
               <Route path="ops/n8n-templates" element={<ModulePlaceholder />} />
             </Route>
           </Route>

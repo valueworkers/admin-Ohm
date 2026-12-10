@@ -53,7 +53,18 @@ const saveNavOrderMap = (map) => {
 
 const sortBySavedOrder = (list, orderKeys) => {
   if (!orderKeys?.length) return list
-  const rank = new Map(orderKeys.map((k, i) => [k, i]))
+  // Keep new Super Admin links above Home even if older saved orders omit them.
+  const keys = [...orderKeys.map(String)]
+  const homeKey = 'link:/'
+  const pinAboveHome = ['link:/table']
+  for (const pin of pinAboveHome) {
+    if (list.some((e) => navItemKey(e) === pin) && !keys.includes(pin)) {
+      const homeIdx = keys.indexOf(homeKey)
+      if (homeIdx >= 0) keys.splice(homeIdx, 0, pin)
+      else keys.unshift(pin)
+    }
+  }
+  const rank = new Map(keys.map((k, i) => [k, i]))
   return [...list].sort((a, b) => {
     const ka = navItemKey(a)
     const kb = navItemKey(b)

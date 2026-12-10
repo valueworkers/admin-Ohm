@@ -13,6 +13,7 @@ const ColumnChooser = ({
   onShowAll,
   onShowDefault,
   className = '',
+  buttonLabel = 'Column chooser',
 }) => {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)

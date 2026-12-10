@@ -25,6 +25,7 @@ import {
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import ColumnChooser from '../components/ui/ColumnChooser'
 import DraggableTh from '../components/ui/DraggableTh'
+import HeaderFilter, { useHeaderFilterOutsideClose } from '../components/ui/HeaderFilter'
 import Modal from '../components/ui/Modal'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
@@ -115,32 +116,52 @@ const downloadUrl = (url, name = 'document') => {
   a.remove()
 }
 
-const SORT_OPTIONS = [
-  { value: '-registration_date', label: 'Newest registered' },
-  { value: 'registration_date', label: 'Oldest registered' },
-  { value: 'first_name', label: 'Name A–Z' },
-  { value: '-first_name', label: 'Name Z–A' },
-  { value: 'patient_id', label: 'Patient ID ↑' },
-  { value: '-patient_id', label: 'Patient ID ↓' },
-  { value: 'age', label: 'Age low → high' },
-  { value: '-age', label: 'Age high → low' },
-  { value: '-updated_at', label: 'Recently updated' },
+const NAME_SORT_OPTIONS = [
+  { value: 'first_name', label: 'Full Name A–Z' },
+  { value: '-first_name', label: 'Full Name Z–A' },
+]
+const ID_SORT_OPTIONS = [
+  { value: 'patient_id', label: 'Patient Id Low–High' },
+  { value: '-patient_id', label: 'Patient Id High–Low' },
+]
+const REG_SORT_OPTIONS = [
+  { value: '-registration_date', label: 'Registration Date Newest' },
+  { value: 'registration_date', label: 'Registration Date Oldest' },
+]
+const DOCS_SORT_OPTIONS = [
+  { value: 'documents_count', label: 'EMR Count · Lowest' },
+  { value: '-documents_count', label: 'EMR Count · Highest' },
+]
+
+const LOCATION_TYPES = [
+  { value: 'CLIENT_SIDE', label: 'Client Side' },
+  { value: 'IN_HOUSE', label: 'In House' },
+  { value: 'OPD', label: 'OPD' },
 ]
 
 const PATIENT_COLUMNS = [
-  { id: 'patient_id', label: 'Patient ID', defaultOn: true },
-  { id: 'full_name', label: 'Full name', defaultOn: true },
-  { id: 'first_name', label: 'First name', defaultOn: false },
-  { id: 'last_name', label: 'Last name', defaultOn: false },
+  { id: 'full_name', label: 'Full Name', defaultOn: true },
+  { id: 'patient_id', label: 'Patient Id', defaultOn: true },
+  { id: 'location_type', label: 'Location Type', defaultOn: true },
+  { id: 'locality', label: 'Locality', defaultOn: true },
+  { id: 'documents_count', label: 'EMR Count', defaultOn: true },
   { id: 'email', label: 'Email', defaultOn: true },
   { id: 'phone', label: 'Phone', defaultOn: true },
-  { id: 'address', label: 'Address', defaultOn: false },
+  { id: 'address', label: 'Address', defaultOn: true },
   { id: 'age', label: 'Age', defaultOn: true },
+  { id: 'emergency_contact', label: 'Emergency Contact', defaultOn: true },
+  { id: 'emergency_phone', label: 'Emergency Phone', defaultOn: true },
   { id: 'gender', label: 'Gender', defaultOn: true },
-  { id: 'blood_group', label: 'Blood group', defaultOn: true },
+  { id: 'affiliate', label: 'Affiliate', defaultOn: true },
+  { id: 'source', label: 'Source', defaultOn: true },
+  { id: 'referred_by', label: 'Referred By', defaultOn: true },
+  { id: 'is_probono', label: 'Is Probono', defaultOn: true },
+  { id: 'is_active', label: 'Is Active', defaultOn: true },
+  { id: 'registration_date', label: 'Registration Date', defaultOn: true },
+  { id: 'first_name', label: 'First name', defaultOn: false },
+  { id: 'last_name', label: 'Last name', defaultOn: false },
+  { id: 'blood_group', label: 'Blood group', defaultOn: false },
   { id: 'preferred_language', label: 'Language', defaultOn: false },
-  { id: 'emergency_contact', label: 'Emergency contact', defaultOn: false },
-  { id: 'emergency_phone', label: 'Emergency phone', defaultOn: false },
   { id: 'emergency_contact_2', label: 'Emergency contact 2', defaultOn: false },
   { id: 'emergency_phone_2', label: 'Emergency phone 2', defaultOn: false },
   { id: 'medical_conditions', label: 'Medical conditions', defaultOn: false },
@@ -149,14 +170,8 @@ const PATIENT_COLUMNS = [
   { id: 'education_qualifications', label: 'Education', defaultOn: false },
   { id: 'earlier_occupation', label: 'Earlier occupation', defaultOn: false },
   { id: 'year_of_retirement', label: 'Retirement year', defaultOn: false },
-  { id: 'affiliate', label: 'Affiliate', defaultOn: false },
-  { id: 'source', label: 'Source', defaultOn: false },
-  { id: 'referred_by', label: 'Referred by', defaultOn: false },
-  { id: 'is_probono', label: 'Pro bono', defaultOn: true },
-  { id: 'is_registration_fees_paid', label: 'Reg. fees', defaultOn: true },
-  { id: 'is_active', label: 'Active', defaultOn: true },
+  { id: 'is_registration_fees_paid', label: 'Reg. fees', defaultOn: false },
   { id: 'is_deleted', label: 'Deleted', defaultOn: false },
-  { id: 'registration_date', label: 'Registered', defaultOn: true },
   { id: 'updated_at', label: 'Updated', defaultOn: false },
   { id: 'registered_by', label: 'Registered by', defaultOn: false },
 ]
@@ -254,6 +269,8 @@ const renderPatientCell = (colId, row) => {
         </td>
       )
     case 'is_registration_fees_paid':
+    case 'documents_count':
+      return cellText(row.documents_count ?? 0, { key: colId })
       return (
         <td key={colId} className="px-3 py-3">
           {yesNoChip(row.is_registration_fees_paid, 'Paid', 'Unpaid', 'bg-emerald-50 text-emerald-800')}
@@ -335,6 +352,8 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
   const [probonoFilter, setProbonoFilter] = useState('')
   const [bloodFilter, setBloodFilter] = useState('')
   const [feesFilter, setFeesFilter] = useState('')
+  const [locationTypeFilter, setLocationTypeFilter] = useState('')
+  const [localityFilter, setLocalityFilter] = useState('')
   const [sortBy, setSortBy] = useState('-registration_date')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
@@ -362,14 +381,20 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
   const docFileRef = useRef(null)
 
   const { columnOrder, moveColumn } = useColumnOrder(
-    'sc_ops_customers_col_order_v1',
+    'sc_ops_customers_col_order_v3',
     PATIENT_COLUMN_IDS,
   )
   const { visibleIds, toggleColumn, showAll, showDefault } = useColumnVisibility(
-    'sc_ops_customers_visible_cols_v1',
+    'sc_ops_customers_visible_cols_v3',
     PATIENT_COLUMN_IDS,
     DEFAULT_VISIBLE,
   )
+  const [selectedIds, setSelectedIds] = useState([])
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
+  const [bulkDeleting, setBulkDeleting] = useState(false)
+  const [openHeaderFilter, setOpenHeaderFilter] = useState(null)
+  const headerFilterRef = useRef(null)
+  useHeaderFilterOutsideClose(openHeaderFilter, setOpenHeaderFilter, headerFilterRef)
   const visibleColumns = useMemo(
     () =>
       columnOrder
@@ -402,6 +427,8 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
         isProbono: probonoFilter === '' ? undefined : probonoFilter,
         bloodGroup: bloodFilter || undefined,
         isRegistrationFeesPaid: feesFilter === '' ? undefined : feesFilter,
+        locationType: locationTypeFilter || undefined,
+        locality: localityFilter || undefined,
         ordering: sortBy || undefined,
         page,
         pageSize,
@@ -427,6 +454,8 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
     probonoFilter,
     bloodFilter,
     feesFilter,
+    locationTypeFilter,
+    localityFilter,
     sortBy,
     page,
     pageSize,
@@ -436,29 +465,153 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
     load()
   }, [load])
 
+  useEffect(() => {
+    setSelectedIds([])
+  }, [page, search, genderFilter, activeFilter, locationTypeFilter, localityFilter, sortBy, pageSize])
+
+  const localityOptions = useMemo(() => {
+    const set = new Set([
+      'Malleshwaram',
+      'Hegde Nagar',
+      ...rows.map((r) => String(r.locality || '').trim()).filter(Boolean),
+    ])
+    return [...set].sort((a, b) => a.localeCompare(b))
+  }, [rows])
+
   const filtering = Boolean(
     search ||
       genderFilter ||
-      activeFilter !== 'true' ||
+      activeFilter ||
       probonoFilter ||
       bloodFilter ||
-      feesFilter,
+      feesFilter ||
+      locationTypeFilter ||
+      localityFilter,
   )
+
+  const applySearch = () => {
+    setPage(1)
+    setSearch(searchInput.trim())
+  }
 
   const clearFilters = () => {
     setSearchInput('')
     setSearch('')
     setGenderFilter('')
-    setActiveFilter('true')
+    setActiveFilter('')
     setProbonoFilter('')
     setBloodFilter('')
     setFeesFilter('')
+    setLocationTypeFilter('')
+    setLocalityFilter('')
+    setSortBy('-registration_date')
     setPage(1)
+    setOpenHeaderFilter(null)
   }
 
-  const applySearch = () => {
-    setPage(1)
-    setSearch(searchInput.trim())
+  const toggleSelect = (id) => {
+    const key = String(id)
+    setSelectedIds((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]))
+  }
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length === rows.length) setSelectedIds([])
+    else setSelectedIds(rows.map((r) => String(r.id)))
+  }
+
+  const clearSelection = () => setSelectedIds([])
+
+  const handleBulkDelete = async () => {
+    if (!tenantSlug || !selectedIds.length) return
+    setBulkDeleting(true)
+    try {
+      for (const id of selectedIds) {
+        await softDeletePatient(tenantSlug, id)
+      }
+      setStatus({
+        type: 'success',
+        message: `Removed ${selectedIds.length} patient${selectedIds.length === 1 ? '' : 's'}.`,
+      })
+      setBulkDeleteOpen(false)
+      setSelectedIds([])
+      await load()
+    } catch (err) {
+      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not remove selected patients.') })
+    } finally {
+      setBulkDeleting(false)
+    }
+  }
+
+  const exportValue = (colId, row) => {
+    switch (colId) {
+      case 'full_name':
+        return patientFullName(row)
+      case 'patient_id':
+        return row.patient_id || row.id
+      case 'location_type':
+        return row.location_type ? String(row.location_type).replace(/_/g, ' ') : ''
+      case 'is_probono':
+      case 'is_registration_fees_paid':
+      case 'is_active':
+      case 'is_deleted':
+        return row[colId] ? 'Yes' : 'No'
+      case 'registration_date':
+        return shortDate(row.registration_date)
+      case 'updated_at':
+        return shortDateTime(row.updated_at)
+      default:
+        return row[colId] ?? ''
+    }
+  }
+
+  const downloadCsv = () => {
+    const cols = visibleColumns
+    const header = cols.map((c) => c.label)
+    const lines = [
+      header.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(','),
+      ...rows.map((row) =>
+        cols
+          .map((c) => `"${String(exportValue(c.id, row) ?? '').replace(/"/g, '""')}"`)
+          .join(','),
+      ),
+    ]
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `customers-${tenantSlug || 'export'}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const exportPdf = () => {
+    const cols = visibleColumns
+    const w = window.open('', '_blank', 'noopener,noreferrer,width=1024,height=768')
+    if (!w) {
+      setStatus({ type: 'error', message: 'Allow pop-ups to export PDF.' })
+      return
+    }
+    const head = cols.map((c) => `<th>${c.label}</th>`).join('')
+    const body = rows
+      .map(
+        (row) =>
+          `<tr>${cols.map((c) => `<td>${String(exportValue(c.id, row) || '—')}</td>`).join('')}</tr>`,
+      )
+      .join('')
+    w.document.write(`<!doctype html><html><head><title>Customer Master</title>
+      <style>
+        body{font-family:Segoe UI,system-ui,sans-serif;padding:24px;color:#1e1e2c}
+        h1{font-size:18px;margin:0 0 12px}
+        table{border-collapse:collapse;width:100%;font-size:11px}
+        th,td{border:1px solid #e7e5e4;padding:6px 8px;text-align:left}
+        th{background:#f5f5f4}
+      </style></head><body>
+      <h1>Customer Master${tenantSlug ? ` · ${tenantSlug}` : ''}</h1>
+      <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+      </body></html>`)
+    w.document.close()
+    w.focus()
+    w.print()
   }
 
   const loadDocs = useCallback(
@@ -471,6 +624,13 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
       try {
         const { results } = await fetchPatientDocuments(tenantSlug, { patient: patientId })
         setDocs(results)
+        setRows((prev) =>
+          prev.map((r) =>
+            String(r.id) === String(patientId)
+              ? { ...r, documents_count: results.length }
+              : r,
+          ),
+        )
       } catch {
         setDocs([])
       } finally {
@@ -643,7 +803,7 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
       {!tenantSlug ? (
         <StatusBanner
           type="warning"
-          message="Select or activate a tenant first so X-Tenant can be sent."
+          message="Select or activate a tenant first."
         />
       ) : null}
       {status.message ? <StatusBanner type={status.type} message={status.message} /> : null}
@@ -669,6 +829,14 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
           >
             Search
           </button>
+          <button
+            type="button"
+            className={`${btnGhost} shrink-0`}
+            onClick={clearFilters}
+            disabled={!filtering && !searchInput}
+          >
+            Clear
+          </button>
           <label className="inline-flex shrink-0 items-center gap-2 text-sm text-stone-600">
             <span className="whitespace-nowrap">Rows</span>
             <select
@@ -687,6 +855,39 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
               ))}
             </select>
           </label>
+          <button
+            type="button"
+            className={`${btnPrimary} shrink-0`}
+            onClick={exportPdf}
+            disabled={!rows.length}
+          >
+            <FiFileText className="h-4 w-4" aria-hidden />
+            Export PDF
+          </button>
+          <button
+            type="button"
+            className={`${btnSecondary} shrink-0`}
+            onClick={downloadCsv}
+            disabled={!rows.length}
+          >
+            <FiDownload className="h-4 w-4" aria-hidden />
+            Export Excel
+          </button>
+          {canWrite && selectedIds.length > 0 ? (
+            <>
+              <button type="button" className={`${btnGhost} shrink-0`} onClick={clearSelection}>
+                Clear selection
+              </button>
+              <button
+                type="button"
+                className={`${btnGhost} shrink-0 text-rose-600 hover:bg-rose-50`}
+                onClick={() => setBulkDeleteOpen(true)}
+              >
+                <FiTrash2 className="h-3.5 w-3.5" aria-hidden />
+                Delete ({selectedIds.length})
+              </button>
+            </>
+          ) : null}
           <div className="ml-auto shrink-0">
             <ColumnChooser
               columns={PATIENT_COLUMNS}
@@ -698,102 +899,6 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
           </div>
         </div>
 
-        <div className="flex flex-nowrap items-center gap-2 overflow-x-auto border-t border-stone-100 pt-3">
-          <select
-            className={`${fieldClass} !w-auto min-w-[130px] shrink-0`}
-            aria-label="Filter by gender"
-            value={genderFilter}
-            onChange={(e) => {
-              setPage(1)
-              setGenderFilter(e.target.value)
-            }}
-          >
-            <option value="">All genders</option>
-            {GENDERS.map((g) => (
-              <option key={g.value} value={g.value}>
-                {g.label}
-              </option>
-            ))}
-          </select>
-          <select
-            className={`${fieldClass} !w-auto min-w-[130px] shrink-0`}
-            aria-label="Filter by active status"
-            value={activeFilter}
-            onChange={(e) => {
-              setPage(1)
-              setActiveFilter(e.target.value)
-            }}
-          >
-            <option value="">All statuses</option>
-            <option value="true">Active</option>
-            <option value="false">Inactive</option>
-          </select>
-          <select
-            className={`${fieldClass} !w-auto min-w-[140px] shrink-0`}
-            aria-label="Filter by pro bono"
-            value={probonoFilter}
-            onChange={(e) => {
-              setPage(1)
-              setProbonoFilter(e.target.value)
-            }}
-          >
-            <option value="">Pro bono · All</option>
-            <option value="true">Pro bono · Yes</option>
-            <option value="false">Pro bono · No</option>
-          </select>
-          <select
-            className={`${fieldClass} !w-auto min-w-[120px] shrink-0`}
-            aria-label="Filter by blood group"
-            value={bloodFilter}
-            onChange={(e) => {
-              setPage(1)
-              setBloodFilter(e.target.value)
-            }}
-          >
-            <option value="">All blood</option>
-            {BLOOD_GROUPS.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
-          <select
-            className={`${fieldClass} !w-auto min-w-[140px] shrink-0`}
-            aria-label="Filter by registration fees"
-            value={feesFilter}
-            onChange={(e) => {
-              setPage(1)
-              setFeesFilter(e.target.value)
-            }}
-          >
-            <option value="">Reg. fees · All</option>
-            <option value="true">Fees paid</option>
-            <option value="false">Fees unpaid</option>
-          </select>
-          <select
-            className={`${fieldClass} !w-auto min-w-[180px] shrink-0`}
-            aria-label="Sort patients"
-            value={sortBy}
-            onChange={(e) => {
-              setPage(1)
-              setSortBy(e.target.value)
-            }}
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                Sort · {o.label}
-              </option>
-            ))}
-          </select>
-          {filtering ? (
-            <button type="button" className={`${btnGhost} shrink-0`} onClick={clearFilters}>
-              Clear
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      <div className={tableWrapClass}>
         {!tenantSlug ? (
           <EmptyState bare title="No tenant selected" hint="Patients load once a tenant is selected." />
         ) : loading ? (
@@ -819,16 +924,283 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
             <table className="min-w-full text-left text-sm">
               <thead className={tableHeadClass}>
                 <tr>
-                  {visibleColumns.map((col) => (
-                    <DraggableTh
-                      key={col.id}
-                      id={col.id}
-                      onReorder={moveColumn}
-                      className="whitespace-nowrap px-3 py-3"
-                    >
-                      {col.label}
-                    </DraggableTh>
-                  ))}
+                  <th className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      className="rounded border-stone-300 text-brand-600 focus:ring-brand-500"
+                      checked={rows.length > 0 && selectedIds.length === rows.length}
+                      onChange={toggleSelectAll}
+                      aria-label="Select all patients"
+                    />
+                  </th>
+                  {visibleColumns.map((col) => {
+                    const thClass = 'whitespace-nowrap px-3 py-3'
+                    if (col.id === 'location_type') {
+                      return (
+                        <DraggableTh
+                          key={col.id}
+                          id={col.id}
+                          onReorder={moveColumn}
+                          className={thClass}
+                        >
+                          <HeaderFilter
+                            label={col.label}
+                            active={Boolean(locationTypeFilter)}
+                            open={openHeaderFilter === 'location_type'}
+                            onToggle={() =>
+                              setOpenHeaderFilter((v) =>
+                                v === 'location_type' ? null : 'location_type',
+                              )
+                            }
+                            options={[
+                              { value: '', label: 'All' },
+                              ...LOCATION_TYPES.map((t) => ({ value: t.value, label: t.label })),
+                            ]}
+                            value={locationTypeFilter}
+                            onChange={(next) => {
+                              setPage(1)
+                              setLocationTypeFilter(next)
+                              setOpenHeaderFilter(null)
+                            }}
+                            menuRef={headerFilterRef}
+                          />
+                        </DraggableTh>
+                      )
+                    }
+                    if (col.id === 'locality') {
+                      return (
+                        <DraggableTh
+                          key={col.id}
+                          id={col.id}
+                          onReorder={moveColumn}
+                          className={thClass}
+                        >
+                          <HeaderFilter
+                            label={col.label}
+                            active={Boolean(localityFilter)}
+                            open={openHeaderFilter === 'locality'}
+                            onToggle={() =>
+                              setOpenHeaderFilter((v) => (v === 'locality' ? null : 'locality'))
+                            }
+                            options={[
+                              { value: '', label: 'All' },
+                              ...localityOptions.map((loc) => ({ value: loc, label: loc })),
+                            ]}
+                            value={localityFilter}
+                            onChange={(next) => {
+                              setPage(1)
+                              setLocalityFilter(next)
+                              setOpenHeaderFilter(null)
+                            }}
+                            menuRef={headerFilterRef}
+                          />
+                        </DraggableTh>
+                      )
+                    }
+                    if (col.id === 'gender') {
+                      return (
+                        <DraggableTh
+                          key={col.id}
+                          id={col.id}
+                          onReorder={moveColumn}
+                          className={thClass}
+                        >
+                          <HeaderFilter
+                            label={col.label}
+                            active={Boolean(genderFilter)}
+                            open={openHeaderFilter === 'gender'}
+                            onToggle={() =>
+                              setOpenHeaderFilter((v) => (v === 'gender' ? null : 'gender'))
+                            }
+                            options={[
+                              { value: '', label: 'All' },
+                              ...GENDERS.map((g) => ({ value: g.value, label: g.label })),
+                            ]}
+                            value={genderFilter}
+                            onChange={(next) => {
+                              setPage(1)
+                              setGenderFilter(next)
+                              setOpenHeaderFilter(null)
+                            }}
+                            menuRef={headerFilterRef}
+                          />
+                        </DraggableTh>
+                      )
+                    }
+                    if (col.id === 'is_active') {
+                      return (
+                        <DraggableTh
+                          key={col.id}
+                          id={col.id}
+                          onReorder={moveColumn}
+                          className={thClass}
+                        >
+                          <HeaderFilter
+                            label={col.label}
+                            active={activeFilter !== ''}
+                            open={openHeaderFilter === 'is_active'}
+                            onToggle={() =>
+                              setOpenHeaderFilter((v) => (v === 'is_active' ? null : 'is_active'))
+                            }
+                            options={[
+                              { value: '', label: 'All' },
+                              { value: 'true', label: 'Active' },
+                              { value: 'false', label: 'Inactive' },
+                            ]}
+                            value={activeFilter}
+                            onChange={(next) => {
+                              setPage(1)
+                              setActiveFilter(next)
+                              setOpenHeaderFilter(null)
+                            }}
+                            menuRef={headerFilterRef}
+                          />
+                        </DraggableTh>
+                      )
+                    }
+                    if (col.id === 'full_name') {
+                      return (
+                        <DraggableTh
+                          key={col.id}
+                          id={col.id}
+                          onReorder={moveColumn}
+                          className={thClass}
+                        >
+                          <HeaderFilter
+                            label={col.label}
+                            active={sortBy === 'first_name' || sortBy === '-first_name'}
+                            open={openHeaderFilter === 'full_name'}
+                            onToggle={() =>
+                              setOpenHeaderFilter((v) => (v === 'full_name' ? null : 'full_name'))
+                            }
+                            options={NAME_SORT_OPTIONS}
+                            value={
+                              sortBy === 'first_name' || sortBy === '-first_name'
+                                ? sortBy
+                                : 'first_name'
+                            }
+                            onChange={(next) => {
+                              setPage(1)
+                              setSortBy(next)
+                              setOpenHeaderFilter(null)
+                            }}
+                            menuRef={headerFilterRef}
+                          />
+                        </DraggableTh>
+                      )
+                    }
+                    if (col.id === 'patient_id') {
+                      return (
+                        <DraggableTh
+                          key={col.id}
+                          id={col.id}
+                          onReorder={moveColumn}
+                          className={thClass}
+                        >
+                          <HeaderFilter
+                            label={col.label}
+                            active={sortBy === 'patient_id' || sortBy === '-patient_id'}
+                            open={openHeaderFilter === 'patient_id'}
+                            onToggle={() =>
+                              setOpenHeaderFilter((v) => (v === 'patient_id' ? null : 'patient_id'))
+                            }
+                            options={ID_SORT_OPTIONS}
+                            value={
+                              sortBy === 'patient_id' || sortBy === '-patient_id'
+                                ? sortBy
+                                : 'patient_id'
+                            }
+                            onChange={(next) => {
+                              setPage(1)
+                              setSortBy(next)
+                              setOpenHeaderFilter(null)
+                            }}
+                            menuRef={headerFilterRef}
+                          />
+                        </DraggableTh>
+                      )
+                    }
+                    if (col.id === 'registration_date') {
+                      return (
+                        <DraggableTh
+                          key={col.id}
+                          id={col.id}
+                          onReorder={moveColumn}
+                          className={thClass}
+                        >
+                          <HeaderFilter
+                            label={col.label}
+                            active={
+                              sortBy === 'registration_date' || sortBy === '-registration_date'
+                            }
+                            open={openHeaderFilter === 'registration_date'}
+                            onToggle={() =>
+                              setOpenHeaderFilter((v) =>
+                                v === 'registration_date' ? null : 'registration_date',
+                              )
+                            }
+                            options={REG_SORT_OPTIONS}
+                            value={
+                              sortBy === 'registration_date' || sortBy === '-registration_date'
+                                ? sortBy
+                                : '-registration_date'
+                            }
+                            onChange={(next) => {
+                              setPage(1)
+                              setSortBy(next)
+                              setOpenHeaderFilter(null)
+                            }}
+                            menuRef={headerFilterRef}
+                          />
+                        </DraggableTh>
+                      )
+                    }
+                    if (col.id === 'documents_count') {
+                      return (
+                        <DraggableTh
+                          key={col.id}
+                          id={col.id}
+                          onReorder={moveColumn}
+                          className={thClass}
+                        >
+                          <HeaderFilter
+                            label={col.label}
+                            active={
+                              sortBy === 'documents_count' || sortBy === '-documents_count'
+                            }
+                            open={openHeaderFilter === 'documents_count'}
+                            onToggle={() =>
+                              setOpenHeaderFilter((v) =>
+                                v === 'documents_count' ? null : 'documents_count',
+                              )
+                            }
+                            options={DOCS_SORT_OPTIONS}
+                            value={
+                              sortBy === 'documents_count' || sortBy === '-documents_count'
+                                ? sortBy
+                                : 'documents_count'
+                            }
+                            onChange={(next) => {
+                              setPage(1)
+                              setSortBy(next)
+                              setOpenHeaderFilter(null)
+                            }}
+                            menuRef={headerFilterRef}
+                          />
+                        </DraggableTh>
+                      )
+                    }
+                    return (
+                      <DraggableTh
+                        key={col.id}
+                        id={col.id}
+                        onReorder={moveColumn}
+                        className={thClass}
+                      >
+                        {col.label}
+                      </DraggableTh>
+                    )
+                  })}
                   <th className="sticky right-0 bg-stone-50 px-3 py-3 text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                     Actions
                   </th>
@@ -837,17 +1209,35 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
               <tbody className="divide-y divide-stone-100">
                 {rows.map((row) => (
                   <tr key={row.id} className="hover:bg-stone-50">
-                    {visibleColumns.map((col) => renderPatientCell(col.id, row))}
+                    <td className="px-3 py-3">
+                      <input
+                        type="checkbox"
+                        className="rounded border-stone-300 text-brand-600 focus:ring-brand-500"
+                        checked={selectedIds.includes(String(row.id))}
+                        onChange={() => toggleSelect(row.id)}
+                        aria-label={`Select ${patientFullName(row)}`}
+                      />
+                    </td>
+                    {visibleColumns.map((col) => {
+                      if (col.id === 'documents_count') {
+                        const n = Number(row.documents_count) || 0
+                        return (
+                          <td key={col.id} className="px-3 py-3">
+                            <button
+                              type="button"
+                              className="font-semibold text-brand-700 underline-offset-2 hover:underline"
+                              onClick={() => openDocs(row)}
+                              aria-label={`Documents for ${patientFullName(row)}`}
+                            >
+                              {n}
+                            </button>
+                          </td>
+                        )
+                      }
+                      return renderPatientCell(col.id, row)
+                    })}
                     <td className="sticky right-0 bg-white px-3 py-3 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)]">
                       <div className="flex justify-end gap-1">
-                        <button
-                          type="button"
-                          className={btnGhost}
-                          onClick={() => openDocs(row)}
-                          aria-label={`Documents for ${patientFullName(row)}`}
-                        >
-                          <FiFileText className="h-3.5 w-3.5" aria-hidden />
-                        </button>
                         {canWrite ? (
                           <>
                             <button
@@ -876,7 +1266,9 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
             </table>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 px-4 py-3 text-sm text-stone-600">
               <span>
-                {count} patient{count === 1 ? '' : 's'} · page {page} of {totalPages}
+                Page {page} of {totalPages} ({count} total)
+                {selectedIds.length ? ` · ${selectedIds.length} selected` : ''}
+                {` · ${visibleColumns.length} columns visible`}
               </span>
               <div className="flex gap-2">
                 <button
@@ -1516,6 +1908,16 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
         loading={docDeleting}
         onConfirm={handleDeleteDoc}
         onClose={() => setDocDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        title="Remove selected patients?"
+        message={`${selectedIds.length} patient${selectedIds.length === 1 ? '' : 's'} will be soft-deleted from this tenant.`}
+        confirmLabel={`Delete (${selectedIds.length})`}
+        loading={bulkDeleting}
+        onConfirm={handleBulkDelete}
+        onClose={() => setBulkDeleteOpen(false)}
       />
     </div>
   )

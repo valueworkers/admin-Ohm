@@ -20,11 +20,10 @@ export const shortDate = (v) => {
     : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
+/** Shown only when no tenant is selected. */
 export const XTenantBanner = ({ slug }) =>
-  slug ? (
-    <StatusBanner type="info" message={`X-Tenant: ${slug}`} />
-  ) : (
-    <StatusBanner type="warning" message="Select or activate a tenant first so X-Tenant can be sent." />
+  slug ? null : (
+    <StatusBanner type="warning" message="Select or activate a tenant first." />
   )
 
 const STATUS_TONE = {

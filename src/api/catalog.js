@@ -83,33 +83,46 @@ export const normalizeVenue = (row = {}) => {
   }
 }
 
-export const buildVenueBody = (form = {}) => ({
-  name: String(form.name || '').trim(),
-  description: String(form.description || form.name || '').trim(),
-  contact: String(form.contact || '').trim(),
-  website: String(form.website || '').trim(),
-  social_links: {
-    instagram: String(form.instagram || form.social_links?.instagram || '').trim(),
-  },
-  capacity: Math.max(0, num(form.capacity, 0)),
-  price_per_event: money2(form.price_per_event ?? form.pricePerEvent, 0),
-  rooms: Math.max(0, num(form.rooms, 0)),
-  floors: Math.max(0, num(form.floors, 0)),
-  parking_slots: {
-    two_wheeler: Math.max(0, num(form.bike_parking ?? form.parking_slots?.two_wheeler, 0)),
-    four_wheeler: Math.max(0, num(form.car_parking ?? form.parking_slots?.four_wheeler, 0)),
-  },
-  amenities: parseList(form.amenities),
-  seating_arrangement: parseList(form.seating_arrangement ?? form.seatingArrangement),
-  location_type: String(form.location_type || form.locationType || 'OPD').trim() || 'OPD',
-  building_name: String(form.building_name || '').trim(),
-  address_line1: String(form.address_line1 || '').trim(),
-  address_line2: String(form.address_line2 || '').trim(),
-  locality: String(form.locality || form.area || '').trim(),
-  city: String(form.city || '').trim(),
-  state: String(form.state || '').trim(),
-  postal_code: String(form.postal_code || '').trim(),
-})
+/** dashboard.mdc venue payload keys (photos uploaded separately). */
+export const buildVenueBody = (form = {}) => {
+  const bike = Math.max(
+    0,
+    num(form.bike_parking ?? form.parking_slots?.bike ?? form.parking_slots?.two_wheeler, 0),
+  )
+  const car = Math.max(
+    0,
+    num(form.car_parking ?? form.parking_slots?.car ?? form.parking_slots?.four_wheeler, 0),
+  )
+  const halls = Array.isArray(form.halls)
+    ? form.halls
+        .map((h) => ({
+          name: String(h?.name || '').trim(),
+          capacity: Math.max(0, num(h?.capacity, 0)),
+        }))
+        .filter((h) => h.name)
+    : []
+  const body = {
+    name: String(form.name || '').trim(),
+    description: String(form.description || form.name || '').trim(),
+    capacity: Math.max(0, num(form.capacity, 0)),
+    rooms: Math.max(0, num(form.rooms, 0)),
+    floors: Math.max(0, num(form.floors, 0)),
+    is_active: form.is_active !== false && form.active !== false,
+    building_name: String(form.building_name || '').trim(),
+    address_line1: String(form.address_line1 || '').trim(),
+    address_line2: String(form.address_line2 || '').trim(),
+    locality: String(form.locality || form.area || '').trim(),
+    location_type: String(form.location_type || form.locationType || 'OPD').trim() || 'OPD',
+    city: String(form.city || '').trim(),
+    state: String(form.state || '').trim(),
+    postal_code: String(form.postal_code || '').trim(),
+    parking_slots: { car, bike },
+    amenities: parseList(form.amenities),
+  }
+  if (String(form.country || '').trim()) body.country = String(form.country).trim()
+  if (halls.length) body.halls = halls
+  return body
+}
 
 /** Normalize service API row → UI shape. */
 export const normalizeService = (row = {}) => {
@@ -131,13 +144,21 @@ export const normalizeService = (row = {}) => {
     website: String(row.website || ''),
     venue_ids: venueIds,
     tags: Array.isArray(row.tags) ? row.tags : parseList(row.tags),
+    email: String(row.email || ''),
     duration_mins: num(quick.duration_mins ?? row.duration_mins, 45),
+    starting_price_from: String(
+      quick.starting_price_from ?? row.starting_price_from ?? '',
+    ),
+    response_time: String(quick.response_time ?? row.response_time ?? ''),
+    advance_booking: String(quick.advance_booking ?? row.advance_booking ?? ''),
+    cancellation: String(quick.cancellation ?? row.cancellation ?? ''),
     is_active: row.is_active !== false && row.active !== false,
     active: row.is_active !== false && row.active !== false,
     show_to_tenant: row.show_to_tenant !== false,
   }
 }
 
+/** dashboard.mdc service payload keys (photos/logo uploaded separately). */
 export const buildServiceBody = (form = {}) => {
   const venueIds = Array.isArray(form.venue_ids || form.venue)
     ? (form.venue_ids || form.venue)
@@ -145,20 +166,31 @@ export const buildServiceBody = (form = {}) => {
         .filter((v) => v != null && String(v).trim())
         .map(String)
     : []
-  return {
+  const serviceType = String(form.service_type || 'OPD').trim() || 'OPD'
+  const body = {
     name: String(form.name || '').trim(),
-    service_type: String(form.service_type || 'OPD').trim() || 'OPD',
-    description: String(form.description || form.name || '').trim(),
+    contact: String(form.contact || '').trim(),
+    email: String(form.email || '').trim(),
     address: String(form.address || '').trim(),
     city: String(form.city || '').trim(),
-    contact: String(form.contact || '').trim(),
-    website: String(form.website || '').trim(),
-    venue: venueIds,
     tags: parseList(form.tags),
-    quick_info: {
-      duration_mins: Math.max(1, num(form.duration_mins ?? form.quick_info?.duration_mins, 45)),
-    },
+    service_type: serviceType,
+    website: String(form.website || '').trim(),
+    description: String(form.description || form.name || '').trim(),
+    venue: serviceType === 'CLIENT_SIDE' ? [] : venueIds,
+    starting_price_from: String(
+      form.starting_price_from ?? form.quick_info?.starting_price_from ?? '',
+    ).trim(),
+    response_time: String(form.response_time ?? form.quick_info?.response_time ?? '').trim(),
+    advance_booking: String(
+      form.advance_booking ?? form.quick_info?.advance_booking ?? '',
+    ).trim(),
+    cancellation: String(form.cancellation ?? form.quick_info?.cancellation ?? '').trim(),
   }
+  if (typeof form.is_active === 'boolean' || typeof form.active === 'boolean' || form.is_active != null) {
+    body.is_active = form.is_active !== false && form.active !== false
+  }
+  return body
 }
 
 /** GET /api/catalog/venues/ */
@@ -170,6 +202,26 @@ export const fetchVenues = async (tenantSlug, { page = 1, pageSize = 100, search
     ...tenantOpts(tenantSlug),
   })
   return asList(data).map(normalizeVenue)
+}
+
+/** GET /api/catalog/venues/dropdown */
+export const fetchVenuesDropdown = async (tenantSlug) => {
+  let data
+  try {
+    ;({ data } = await api.get('api/catalog/venues/dropdown/', tenantOpts(tenantSlug)))
+  } catch (err) {
+    if (err?.response?.status !== 404) throw err
+    ;({ data } = await api.get('api/catalog/venues/dropdown', tenantOpts(tenantSlug)))
+  }
+  return asList(data)
+    .map((row) =>
+      normalizeVenue({
+        ...row,
+        id: row.id ?? row.value ?? row.venue_id,
+        name: row.name || row.label || row.title || '',
+      }),
+    )
+    .filter((v) => v.id)
 }
 
 /** POST /api/catalog/venues/ */

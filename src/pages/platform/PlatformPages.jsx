@@ -400,7 +400,7 @@ export const PlatformPatients = () => {
           },
           {
             key: 'emr_count',
-            label: 'EMR',
+            label: 'Documents',
             render: (r) => r.emr_count ?? 0,
           },
           {

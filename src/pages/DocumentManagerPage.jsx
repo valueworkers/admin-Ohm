@@ -395,10 +395,10 @@ const DocumentManagerPage = () => {
           title={
             <span className="inline-flex items-center gap-2">
               <FiFolder className="h-6 w-6 text-brand-500" aria-hidden />
-              Patient folders
+              Document Manager
             </span>
           }
-          description="Open a folder to upload, view, and manage documents for that patient."
+          description="Select a patient folder to upload, view, and manage documents."
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-semibold text-stone-600">
@@ -414,14 +414,12 @@ const DocumentManagerPage = () => {
         />
       )}
 
-      {tenantSlug ? (
-        <StatusBanner type="info" message={`X-Tenant: ${tenantSlug}`} />
-      ) : (
+      {!tenantSlug ? (
         <StatusBanner
           type="warning"
-          message="Select or activate a tenant first so X-Tenant can be sent."
+          message="Select or activate a tenant first."
         />
-      )}
+      ) : null}
       <StatusBanner type={status.type} message={status.message} />
 
       {!activePatient ? (

@@ -67,20 +67,20 @@ export const normalizeStaffForHire = (row = {}) => {
   }
 }
 
+/** dashboard.mdc staff-for-hire payload keys. */
 export const buildStaffForHireBody = (form = {}) => {
   const priceNum = Number(form.price)
   return {
     staff_name: String(form.staffName || form.staff_name || '').trim(),
+    vendor_name: String(form.vendorName || form.vendor_name || '').trim(),
     email: String(form.email || '').trim(),
     mobile_number: String(form.mobileNumber || form.mobile_number || '').trim(),
-    vendor_name: String(form.vendorName || form.vendor_name || '').trim(),
     available_from: String(form.availableFrom || form.available_from || '').trim(),
     available_for: asStringList(form.availableFor || form.available_for),
     language: asStringList(form.language),
     skill: asStringList(form.skill),
     price: Number.isFinite(priceNum) ? priceNum.toFixed(2) : String(form.price || '').trim(),
     is_active: form.isActive !== false && form.is_active !== false,
-    is_available: form.isAvailable !== false && form.is_available !== false,
   }
 }
 

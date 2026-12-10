@@ -30,7 +30,7 @@ const cleanParams = (params = {}) =>
     Object.entries(params).filter(([, v]) => v !== '' && v != null && v !== 'all'),
   )
 
-export { fetchShifts, normalizeShift } from './shifts'
+export { fetchShifts, fetchShiftsList, normalizeShift } from './shifts'
 
 export const normalizeEmployee = (row = {}) => {
   const profile = row.employee_profile || {}
@@ -131,6 +131,12 @@ const asSkillRows = (skills) => {
 
 const buildProfile = (form = {}, { requireCore = false } = {}) => {
   const src = { ...(form.employee_profile || {}), ...form }
+  const orderTypes = Array.isArray(src.order_types)
+    ? src.order_types
+    : String(src.order_types || '')
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean)
   const profile = {
     employee_id: str(src.employee_id),
     category: str(src.category),
@@ -138,14 +144,25 @@ const buildProfile = (form = {}, { requireCore = false } = {}) => {
     grade: str(src.grade) || null,
     cost_center: str(src.cost_center) || null,
     department: str(src.department),
-    shift: str(src.shift),
+    permanent_address: str(src.permanent_address) || str(src.address_line1) || null,
+    current_address: str(src.current_address) || str(src.address_line1) || null,
     rehired_status: str(src.rehired_status) || 'NO',
+    vendor_name: str(src.vendor_name) || null,
+    vendor_phone: str(src.vendor_phone) || null,
+    date_joined: str(src.date_joined) || null,
     last_working_day: str(src.last_working_day) || null,
+    order_types: orderTypes,
+    skills: asSkillRows(src.skills),
     target_percent: src.target_percent === '' || src.target_percent == null ? null : Number(src.target_percent),
     qc_required: Boolean(src.qc_required),
     pf_applicable: Boolean(src.pf_applicable),
+    pf_number: str(src.pf_number) || null,
+    uan_number: str(src.uan_number) || null,
     esi_applicable: Boolean(src.esi_applicable),
-    skills: asSkillRows(src.skills),
+    esi_number: str(src.esi_number) || null,
+    esi_dispensary: str(src.esi_dispensary) || null,
+    shift: str(src.shift),
+    shift_effective_from: str(src.shift_effective_from) || null,
   }
   if (!requireCore) {
     Object.keys(profile).forEach((k) => {
@@ -159,60 +176,61 @@ const buildProfile = (form = {}, { requireCore = false } = {}) => {
   return profile
 }
 
+/** dashboard.mdc employee payload keys (+ nested employee_profile). */
 export const buildCreateEmployeeBody = (form = {}) => {
   const status = str(form.status) || (form.is_active === false ? 'INACTIVE' : 'ACTIVE')
+  const userType = str(form.user_type || form.role || 'STAFF')
+  const address = str(form.address || form.address_line1)
   return {
-    email: str(form.email),
-    password: String(form.password || ''),
-    confirm_password: String(form.confirm_password || ''),
     first_name: str(form.first_name),
     middle_name: str(form.middle_name),
     last_name: str(form.last_name),
+    email: str(form.email),
     mobile_number: str(form.mobile_number),
-    // Backend rejects null for these — always send strings.
     alternate_phone_number: str(form.alternate_phone_number),
-    age: form.age === '' || form.age == null ? null : Number(form.age),
-    gender: str(form.gender),
-    city: str(form.city || form.base_location),
-    address_line1: str(form.address_line1),
-    address_line2: str(form.address_line2),
-    permanent_address: str(form.permanent_address) || str(form.address_line1),
-    current_address: str(form.current_address) || str(form.address_line1),
     emergency_contact_name: str(form.emergency_contact_name),
     emergency_contact_number: str(form.emergency_contact_number),
+    age: form.age === '' || form.age == null ? null : Number(form.age),
+    gender: str(form.gender),
+    address,
+    city: str(form.city || form.base_location),
     date_joined: str(form.date_joined) || null,
     is_active: status.toUpperCase() !== 'INACTIVE',
-    status: status.toUpperCase(),
-    role: str(form.role || 'STAFF'),
+    user_type: userType,
+    password: String(form.password || ''),
+    confirm_password: String(form.confirm_password || ''),
+    profile_pic: form.profile_pic || undefined,
+    verified_document: form.verified_document || undefined,
     employee_profile: buildProfile(form, { requireCore: true }),
   }
 }
 
 export const buildUpdateEmployeeBody = (form = {}) => {
   const status = str(form.status)
+  const userType = str(form.user_type || form.role)
+  const address = str(form.address || form.address_line1)
   return {
     first_name: str(form.first_name),
     middle_name: str(form.middle_name),
     last_name: str(form.last_name),
+    email: str(form.email) || undefined,
     mobile_number: str(form.mobile_number),
     alternate_phone_number: str(form.alternate_phone_number),
-    age: form.age === '' || form.age == null ? null : Number(form.age),
-    gender: str(form.gender),
-    city: str(form.city || form.base_location),
-    address_line1: str(form.address_line1),
-    address_line2: str(form.address_line2),
-    permanent_address: str(form.permanent_address) || str(form.address_line1),
-    current_address: str(form.current_address) || str(form.address_line1),
     emergency_contact_name: str(form.emergency_contact_name),
     emergency_contact_number: str(form.emergency_contact_number),
+    age: form.age === '' || form.age == null ? null : Number(form.age),
+    gender: str(form.gender),
+    address,
+    city: str(form.city || form.base_location),
     date_joined: str(form.date_joined) || null,
     ...(status
       ? {
-          status: status.toUpperCase(),
           is_active: status.toUpperCase() !== 'INACTIVE',
         }
       : {}),
-    role: str(form.role) || undefined,
+    user_type: userType || undefined,
+    profile_pic: form.profile_pic || undefined,
+    verified_document: form.verified_document || undefined,
     employee_profile: buildProfile(form),
   }
 }
@@ -220,7 +238,7 @@ export const buildUpdateEmployeeBody = (form = {}) => {
 /** GET /api/auth/employees/ — Accounts → Employees */
 export const fetchEmployees = async (
   tenantSlug,
-  { page = 1, pageSize = 100, q, search, isActive, category, ordering } = {},
+  { page = 1, pageSize = 100, q, search, isActive, category, role, ordering } = {},
 ) => {
   const { data } = await api.get('api/auth/employees/', {
     params: cleanParams({
@@ -230,11 +248,21 @@ export const fetchEmployees = async (
       search: search || q,
       is_active: isActive,
       category,
+      role,
+      user_type: role,
       ordering,
     }),
     ...tenantOpts(tenantSlug),
   })
-  const results = asList(data).map(normalizeEmployee)
+  let results = asList(data).map(normalizeEmployee)
+  if (role) {
+    const needle = String(role).toUpperCase()
+    results = results.filter((row) =>
+      String(row.primary_role || row.role || '')
+        .toUpperCase()
+        .includes(needle),
+    )
+  }
   return {
     count: Number(data?.count) || results.length,
     results,

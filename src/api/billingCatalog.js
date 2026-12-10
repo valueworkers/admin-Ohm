@@ -105,24 +105,41 @@ export const normalizePackage = (row = {}) => {
     name: String(row.name || ''),
     description: String(row.description || ''),
     price: money2(row.price),
+    registration_fees: money2(row.registration_fees ?? row.registrationFees ?? 0),
     package_type,
     period: String(row.period || 'MONTHLY'),
     resource: resourceId,
     resource_name: resourceName,
+    object_id: String(row.object_id ?? row.objectId ?? ''),
+    belongs_to_type: String(row.belongs_to_type || row.belongsToType || ''),
     is_active: row.is_active !== false && row.is_deleted !== true,
   }
 }
 
-export const buildPackageBody = (form = {}) => {
-  const rawType = String(form.package_type || 'IN_HOUSE').toUpperCase()
-  return {
+/** Create: price/registration as numbers; update: price as "25000.00" string. */
+export const buildPackageBody = (form = {}, { forUpdate = false } = {}) => {
+  const objectIdRaw = form.object_id ?? form.objectId
+  const objectIdNum = Number(objectIdRaw)
+  const priceNum = Number(form.price)
+  const regNum = Number(form.registration_fees ?? form.registrationFees ?? 0)
+  const body = {
+    object_id: Number.isFinite(objectIdNum) ? objectIdNum : String(objectIdRaw || '').trim(),
     name: String(form.name || '').trim(),
-    package_type: PACKAGE_TYPES.includes(rawType) ? rawType : 'IN_HOUSE',
-    period: String(form.period || 'MONTHLY'),
-    price: money2(form.price),
-    resource: String(form.resource || form.resourceId || '').trim(),
     description: String(form.description || '').trim(),
+    price: forUpdate
+      ? money2(priceNum)
+      : Number.isFinite(priceNum)
+        ? priceNum
+        : 0,
+    registration_fees: Number.isFinite(regNum) ? regNum : 0,
+    period: String(form.period || 'MONTHLY'),
+    belongs_to_type:
+      String(form.belongs_to_type || form.belongsToType || 'service').trim() || 'service',
   }
+  if (forUpdate || typeof form.is_active === 'boolean' || form.is_active != null) {
+    body.is_active = form.is_active !== false
+  }
+  return body
 }
 
 /** GET /api/billing/locations/ */
@@ -183,7 +200,7 @@ export const deleteLocation = async (tenantSlug, locationId) => {
 /** GET /api/billing/packages/ */
 export const fetchPackages = async (
   tenantSlug,
-  { page = 1, pageSize = 100, packageType, period } = {},
+  { page = 1, pageSize = 100, packageType, period, objectId, isActive } = {},
 ) => {
   const { data } = await api.get('api/billing/packages/', {
     params: cleanParams({
@@ -191,17 +208,65 @@ export const fetchPackages = async (
       page_size: pageSize,
       package_type: packageType,
       period,
+      object_id: objectId,
+      is_active: isActive,
     }),
     ...tenantOpts(tenantSlug),
   })
   return asList(data).map(normalizePackage)
 }
 
+/**
+ * GET /api/billing/packages/by_belongs_to/?entity=&id=
+ * entity: service | Venue (also tries venue)
+ * Fallback: GET /api/billing/packages/?object_id=&package_type=&is_active=true
+ */
+export const fetchPackagesByBelongsTo = async (
+  tenantSlug,
+  { entity, id, packageType, entities } = {},
+) => {
+  const objectId = requireId(id, 'Belongs-to')
+  const primary = String(entity || 'service').trim() || 'service'
+  const tryEntities = [
+    ...new Set(
+      (Array.isArray(entities) && entities.length ? entities : [primary]).map((e) =>
+        String(e || '').trim(),
+      ).filter(Boolean),
+    ),
+  ]
+
+  let lastErr = null
+  for (const ent of tryEntities) {
+    try {
+      const { data } = await api.get('api/billing/packages/by_belongs_to/', {
+        params: cleanParams({ entity: ent, id: objectId }),
+        ...tenantOpts(tenantSlug),
+      })
+      return asList(data).map(normalizePackage)
+    } catch (err) {
+      lastErr = err
+      const status = err?.response?.status
+      if (status && status !== 404 && status !== 400) throw err
+    }
+  }
+
+  try {
+    return await fetchPackages(tenantSlug, {
+      objectId,
+      packageType,
+      isActive: true,
+      pageSize: 100,
+    })
+  } catch (fallbackErr) {
+    throw lastErr || fallbackErr
+  }
+}
+
 /** POST /api/billing/packages/ */
 export const createPackage = async (tenantSlug, form) => {
   const { data } = await api.post(
     'api/billing/packages/',
-    buildPackageBody(form),
+    buildPackageBody(form, { forUpdate: false }),
     tenantOpts(tenantSlug),
   )
   return normalizePackage(unwrap(data))
@@ -219,7 +284,7 @@ export const updatePackage = async (tenantSlug, packageId, form) => {
   const id = requireId(packageId, 'Package')
   const { data } = await api.patch(
     `api/billing/packages/${id}/`,
-    buildPackageBody(form),
+    buildPackageBody(form, { forUpdate: true }),
     tenantOpts(tenantSlug),
   )
   return normalizePackage(unwrap(data))
@@ -230,7 +295,7 @@ export const replacePackage = async (tenantSlug, packageId, form) => {
   const id = requireId(packageId, 'Package')
   const { data } = await api.put(
     `api/billing/packages/${id}/`,
-    buildPackageBody(form),
+    buildPackageBody(form, { forUpdate: true }),
     tenantOpts(tenantSlug),
   )
   return normalizePackage(unwrap(data))

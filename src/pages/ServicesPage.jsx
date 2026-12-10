@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { FiBriefcase, FiEdit2, FiImage, FiMapPin, FiPhone, FiPlus, FiTrash2 } from 'react-icons/fi'
+import {
+  FiBriefcase,
+  FiDownload,
+  FiEdit2,
+  FiImage,
+  FiMapPin,
+  FiPhone,
+  FiPlus,
+  FiTrash2,
+} from 'react-icons/fi'
 import {
   createService,
   deleteService,
@@ -8,14 +17,19 @@ import {
   updateService,
 } from '../api/catalog'
 import CatalogPhotosModal from '../components/CatalogPhotosModal'
+import ColumnChooser from '../components/ui/ColumnChooser'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
+import DraggableTh from '../components/ui/DraggableTh'
 import Modal from '../components/ui/Modal'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
 import { useAccess } from '../hooks/useAccess'
+import { useColumnOrder } from '../hooks/useColumnOrder'
+import { useColumnVisibility } from '../hooks/useColumnVisibility'
 import { useVenueScope } from '../hooks/useVenueScope'
 import { apiErrorMessage } from '../utils/errors'
+import { downloadExcelTable } from '../utils/exportExcel'
 import { resolveCatalogTenantSlug } from '../utils/tenantHeader'
 import {
   btnGhost,
@@ -29,6 +43,25 @@ import {
 
 const SERVICE_TYPES = ['IN_HOUSE', 'OPD', 'CLIENT_SIDE']
 
+const SERVICE_COLUMNS = [
+  { id: 'photo', label: 'Photo', defaultOn: true },
+  { id: 'name', label: 'Name', defaultOn: true },
+  { id: 'locality_type', label: 'Locality type', defaultOn: true },
+  { id: 'location', label: 'Location', defaultOn: true },
+  { id: 'contact', label: 'Contact', defaultOn: true },
+  { id: 'website', label: 'Website', defaultOn: true },
+  { id: 'tags', label: 'Tags', defaultOn: true },
+  { id: 'active', label: 'Active', defaultOn: true },
+  { id: 'city', label: 'City', defaultOn: false },
+  { id: 'address', label: 'Address', defaultOn: false },
+  { id: 'email', label: 'Email', defaultOn: false },
+]
+
+const formatLocalityType = (value) =>
+  String(value || '')
+    .replace(/_/g, ' ')
+    .trim() || '—'
+
 const EMPTY = {
   name: '',
   service_type: 'OPD',
@@ -36,10 +69,16 @@ const EMPTY = {
   address: '',
   city: '',
   contact: '',
+  email: '',
   website: '',
   venue_ids: [],
   tags: '',
   duration_mins: '45',
+  starting_price_from: '',
+  response_time: '',
+  advance_booking: '',
+  cancellation: '',
+  is_active: true,
 }
 
 const LocationCell = ({ locations }) => {
@@ -77,6 +116,23 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
   const { isSuperAdmin } = access
   const tenantSlug = resolveCatalogTenantSlug(access.tenant)
 
+  const colIds = SERVICE_COLUMNS.map((c) => c.id)
+  const defaultVisible = SERVICE_COLUMNS.filter((c) => c.defaultOn).map((c) => c.id)
+  const { columnOrder, moveColumn } = useColumnOrder('sc_services_order_v1', colIds)
+  const { visibleIds, toggleColumn, showAll, showDefault } = useColumnVisibility(
+    'sc_services_cols_v1',
+    colIds,
+    defaultVisible,
+  )
+  const visibleColumns = useMemo(
+    () =>
+      columnOrder
+        .filter((id) => visibleIds.includes(id))
+        .map((id) => SERVICE_COLUMNS.find((c) => c.id === id))
+        .filter(Boolean),
+    [columnOrder, visibleIds],
+  )
+
   const [rows, setRows] = useState([])
   const [venues, setVenues] = useState([])
   const [loading, setLoading] = useState(false)
@@ -94,6 +150,9 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
   const [photoTarget, setPhotoTarget] = useState(null)
+  const [page, setPage] = useState(1)
+  const [togglingId, setTogglingId] = useState('')
+  const pageSize = 10
 
   const load = useCallback(async () => {
     if (!tenantSlug) {
@@ -139,6 +198,16 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
     })
   }, [rows, tenantRestricted, selectedId])
 
+  const totalPages = Math.max(1, Math.ceil(visibleServices.length / pageSize))
+  const pagedServices = useMemo(() => {
+    const start = (page - 1) * pageSize
+    return visibleServices.slice(start, start + pageSize)
+  }, [visibleServices, page])
+
+  useEffect(() => {
+    setPage(1)
+  }, [tenantSlug, selectedId, visibleServices.length])
+
   const resolveLocations = (row) => {
     const ids = Array.isArray(row.venue_ids) ? row.venue_ids : []
     if (ids.length) {
@@ -153,6 +222,54 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
     }
     if (row.address) return [[row.address, row.city].filter(Boolean).join(', ')]
     return []
+  }
+
+  const cellValue = (colId, row) => {
+    const tags = Array.isArray(row.tags) ? row.tags : []
+    const active = row.active !== false
+    switch (colId) {
+      case 'photo':
+        return row.photo_url || row.logo || ''
+      case 'name':
+        return row.name || ''
+      case 'locality_type':
+        return formatLocalityType(row.service_type || row.locality_type || row.location_type)
+      case 'location':
+        return resolveLocations(row).join('; ')
+      case 'contact':
+        return row.contact || ''
+      case 'website':
+        return row.website || ''
+      case 'tags':
+        return tags.join(', ')
+      case 'active':
+        return active ? 'Active' : 'Inactive'
+      case 'city':
+        return row.city || ''
+      case 'address':
+        return row.address || ''
+      case 'email':
+        return row.email || ''
+      default:
+        return ''
+    }
+  }
+
+  const exportExcel = () => {
+    try {
+      const cols = visibleColumns.filter((c) => c.id !== 'photo')
+      downloadExcelTable(
+        'services',
+        cols.map((c) => c.label),
+        visibleServices.map((row) => cols.map((c) => cellValue(c.id, row))),
+      )
+      setStatus({
+        type: 'success',
+        message: `Exported ${visibleServices.length} service${visibleServices.length === 1 ? '' : 's'} to Excel.`,
+      })
+    } catch (err) {
+      setStatus({ type: 'error', message: err?.message || 'Could not export services.' })
+    }
   }
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }))
@@ -190,10 +307,16 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
       address: row.address || '',
       city: row.city || '',
       contact: row.contact || '',
+      email: row.email || '',
       website: row.website || '',
       venue_ids: Array.isArray(row.venue_ids) ? row.venue_ids.map(String) : [],
       tags: Array.isArray(row.tags) ? row.tags.join(', ') : '',
       duration_mins: String(row.duration_mins ?? 45),
+      starting_price_from: row.starting_price_from || '',
+      response_time: row.response_time || '',
+      advance_booking: row.advance_booking || '',
+      cancellation: row.cancellation || '',
+      is_active: row.is_active !== false,
     })
     setModalOpen(true)
   }
@@ -252,6 +375,31 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
     }
   }
 
+  const toggleActive = async (row) => {
+    if (!tenantSlug || !canWrite) return
+    setTogglingId(row.id)
+    try {
+      const next = !(row.active !== false)
+      await updateService(tenantSlug, row.id, {
+        ...row,
+        venue_ids: row.venue_ids,
+        tags: Array.isArray(row.tags) ? row.tags.join(', ') : row.tags,
+        duration_mins: row.duration_mins,
+        is_active: next,
+        active: next,
+      })
+      setRows((prev) =>
+        prev.map((r) =>
+          r.id === row.id ? { ...r, active: next, is_active: next } : r,
+        ),
+      )
+    } catch (err) {
+      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not update active status.') })
+    } finally {
+      setTogglingId('')
+    }
+  }
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -283,15 +431,33 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
         }
       />
 
-      {tenantSlug ? (
-        <StatusBanner type="info" message={`X-Tenant: ${tenantSlug}`} />
-      ) : (
-        <StatusBanner
-          type="warning"
-          message="Select or activate a tenant first so X-Tenant can be sent."
-        />
-      )}
+      {!tenantSlug ? (
+        <StatusBanner type="warning" message="Select or activate a tenant first." />
+      ) : null}
       <StatusBanner type={status.type} message={status.message} />
+
+      {tenantSlug && !loading && !loadError && rows.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-white p-3">
+          <ColumnChooser
+            columns={SERVICE_COLUMNS}
+            visibleIds={visibleIds}
+            onToggle={(id) => toggleColumn(id, { minVisible: 2 })}
+            onShowAll={showAll}
+            onShowDefault={showDefault}
+            buttonLabel="Columns"
+          />
+          <button
+            type="button"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            disabled={!visibleServices.length}
+            onClick={exportExcel}
+          >
+            <FiDownload className="h-4 w-4" aria-hidden />
+            Export Excel
+          </button>
+          <p className="text-xs text-stone-500">{visibleServices.length} services</p>
+        </div>
+      ) : null}
 
       <div className={tableWrapClass}>
         {!tenantSlug ? (
@@ -319,79 +485,184 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
             hint="No services are linked to the selected venue."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <>
+            <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
               <thead className={tableHeadClass}>
                 <tr>
-                  <th className="px-4 py-3">Name</th>
-                  <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3">Location</th>
-                  <th className="px-4 py-3">Contact</th>
-                  <th className="px-4 py-3">Website</th>
-                  <th className="px-4 py-3">Tags</th>
-                  <th className="px-4 py-3">Duration</th>
-                  {canWrite ? <th className="px-4 py-3 text-right">Actions</th> : null}
+                  {visibleColumns.map((col) => (
+                    <DraggableTh
+                      key={col.id}
+                      id={col.id}
+                      onReorder={moveColumn}
+                      className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wide text-stone-500"
+                    >
+                      {col.label}
+                    </DraggableTh>
+                  ))}
+                  {canWrite ? (
+                    <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wide text-stone-500">
+                      Actions
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
-                {visibleServices.map((row) => {
+                {pagedServices.map((row) => {
                   const tags = Array.isArray(row.tags) ? row.tags : []
+                  const active = row.active !== false
+                  const photo =
+                    row.photo_url ||
+                    row.logo ||
+                    (Array.isArray(row.photos) && row.photos[0]
+                      ? row.photos[0].url || row.photos[0].image || row.photos[0]
+                      : '')
+                  const localityType = formatLocalityType(
+                    row.service_type || row.locality_type || row.location_type,
+                  )
                   return (
                     <tr key={row.id} className="hover:bg-stone-50">
-                      <td className="px-4 py-3 font-semibold text-stone-900">{row.name}</td>
-                      <td className="px-4 py-3">
-                        <span className="inline-flex rounded-full bg-brand-50 px-2 py-0.5 text-xs font-semibold text-brand-800">
-                          {row.service_type || '—'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <LocationCell locations={resolveLocations(row)} />
-                      </td>
-                      <td className="px-4 py-3">
-                        {row.contact ? (
-                          <span className="inline-flex items-center gap-1.5 text-slate-700">
-                            <FiPhone className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                            {row.contact}
-                          </span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {row.website ? (
-                          <a
-                            href={row.website}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-brand-700 hover:underline"
-                          >
-                            {row.website.replace(/^https?:\/\//, '').slice(0, 28)}
-                            {row.website.length > 36 ? '…' : ''}
-                          </a>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-1">
-                          {tags.length
-                            ? tags.slice(0, 3).map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
-                                >
-                                  <FiBriefcase className="h-3 w-3 text-slate-400" aria-hidden />
-                                  {tag}
+                      {visibleColumns.map((col) => {
+                        if (col.id === 'photo') {
+                          return (
+                            <td key={col.id} className="px-4 py-4">
+                              {photo ? (
+                                <img
+                                  src={photo}
+                                  alt=""
+                                  className="h-16 w-16 rounded-xl border border-stone-200 object-cover sm:h-20 sm:w-20"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <span className="flex h-16 w-16 items-center justify-center rounded-xl border border-dashed border-stone-300 bg-stone-50 text-stone-400 sm:h-20 sm:w-20">
+                                  <FiImage className="h-6 w-6" aria-hidden />
                                 </span>
-                              ))
-                            : '—'}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {row.duration_mins ? `${row.duration_mins} min` : '—'}
-                      </td>
+                              )}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'name') {
+                          return (
+                            <td key={col.id} className="px-4 py-4">
+                              <p className="font-semibold text-stone-900">{row.name}</p>
+                            </td>
+                          )
+                        }
+                        if (col.id === 'locality_type') {
+                          return (
+                            <td key={col.id} className="px-4 py-4">
+                              <span className="inline-flex rounded-md bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-800">
+                                {localityType}
+                              </span>
+                            </td>
+                          )
+                        }
+                        if (col.id === 'location') {
+                          return (
+                            <td key={col.id} className="px-4 py-4">
+                              <LocationCell locations={resolveLocations(row)} />
+                            </td>
+                          )
+                        }
+                        if (col.id === 'contact') {
+                          return (
+                            <td key={col.id} className="px-4 py-4">
+                              {row.contact ? (
+                                <span className="inline-flex items-center gap-1.5 text-stone-700">
+                                  <FiPhone className="h-3.5 w-3.5 text-stone-400" aria-hidden />
+                                  {row.contact}
+                                </span>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'website') {
+                          return (
+                            <td key={col.id} className="px-4 py-4 text-stone-600">
+                              {row.website ? (
+                                <a
+                                  href={row.website}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-brand-700 hover:underline"
+                                >
+                                  {row.website.replace(/^https?:\/\//, '').slice(0, 28)}
+                                  {row.website.length > 36 ? '…' : ''}
+                                </a>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          )
+                        }
+                        if (col.id === 'tags') {
+                          return (
+                            <td key={col.id} className="px-4 py-4">
+                              <div className="flex flex-wrap gap-1">
+                                {tags.length
+                                  ? tags.slice(0, 3).map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700"
+                                      >
+                                        <FiBriefcase
+                                          className="h-3 w-3 text-stone-400"
+                                          aria-hidden
+                                        />
+                                        {tag}
+                                      </span>
+                                    ))
+                                  : '—'}
+                              </div>
+                            </td>
+                          )
+                        }
+                        if (col.id === 'active') {
+                          return (
+                            <td key={col.id} className="px-4 py-4">
+                              {canWrite ? (
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={active}
+                                  aria-label={`${row.name} active`}
+                                  disabled={togglingId === row.id}
+                                  onClick={() => toggleActive(row)}
+                                  className={`relative h-5 w-9 rounded-full transition-colors ${
+                                    active ? 'bg-emerald-500' : 'bg-stone-300'
+                                  }`}
+                                >
+                                  <span
+                                    className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                                      active ? 'left-4' : 'left-0.5'
+                                    }`}
+                                  />
+                                </button>
+                              ) : (
+                                <span
+                                  className={`text-xs font-semibold ${
+                                    active ? 'text-emerald-700' : 'text-stone-500'
+                                  }`}
+                                >
+                                  {active ? 'Active' : 'Inactive'}
+                                </span>
+                              )}
+                            </td>
+                          )
+                        }
+                        return (
+                          <td
+                            key={col.id}
+                            className="max-w-[14rem] px-4 py-4 text-sm text-stone-700 break-words whitespace-normal"
+                          >
+                            {cellValue(col.id, row) || '—'}
+                          </td>
+                        )
+                      })}
                       {canWrite ? (
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-4">
                           <div className="flex justify-end gap-1">
                             <button
                               type="button"
@@ -425,7 +696,38 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
                 })}
               </tbody>
             </table>
-          </div>
+            </div>
+            {visibleServices.length > pageSize ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 px-4 py-3 text-xs text-stone-500">
+                <p>
+                  Showing {(page - 1) * pageSize + 1}–
+                  {Math.min(page * pageSize, visibleServices.length)} of {visibleServices.length}{' '}
+                  services
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className={btnSecondary}
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    Previous
+                  </button>
+                  <span>
+                    Page {page} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className={btnSecondary}
+                    disabled={page >= totalPages}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
 
@@ -494,6 +796,19 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
               />
             </div>
             <div>
+              <label className={labelClass} htmlFor="svc-email">
+                Email
+              </label>
+              <input
+                id="svc-email"
+                type="email"
+                className={fieldClass}
+                placeholder="care@example.com"
+                value={form.email}
+                onChange={(e) => set('email', e.target.value)}
+              />
+            </div>
+            <div>
               <label className={labelClass} htmlFor="svc-duration">
                 Duration (mins)
               </label>
@@ -534,46 +849,48 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
             </div>
           </div>
 
-          <div>
-            <p className={labelClass}>
-              {tenantRestricted ? 'Venue' : 'Venues (optional, select multiple)'}
-            </p>
-            {displayVenues.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-stone-200 px-3 py-3 text-sm text-stone-500">
-                {allVenues.length === 0
-                  ? 'No venues yet — add venues first, or rely on address/city for location.'
-                  : 'No venue assigned for Single mode yet.'}
+          {form.service_type !== 'CLIENT_SIDE' ? (
+            <div>
+              <p className={labelClass}>
+                {tenantRestricted ? 'Venue' : 'Venues (optional, select multiple)'}
               </p>
-            ) : (
-              <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-stone-200 p-2">
-                {displayVenues.map((v) => {
-                  const checked = form.venue_ids.map(String).includes(String(v.id))
-                  const area = v.locality || v.city
-                  const label = area ? `${v.name} (${area})` : v.name
-                  return (
-                    <label
-                      key={v.id}
-                      className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-stone-50"
-                    >
-                      <input
-                        type={tenantRestricted ? 'radio' : 'checkbox'}
-                        name="service-venue"
-                        className="rounded border-stone-300 text-brand-600 focus:ring-brand-500"
-                        checked={checked}
-                        onChange={() => toggleVenue(v.id)}
-                      />
-                      <span className="text-stone-800">{label}</span>
-                    </label>
-                  )
-                })}
-              </div>
-            )}
-            <p className="mt-1 text-xs text-stone-500">
-              {tenantRestricted
-                ? 'Your org is limited to the Super Admin–selected venue.'
-                : 'If multiple venues are selected, the table shows them in a location dropdown.'}
-            </p>
-          </div>
+              {displayVenues.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-stone-200 px-3 py-3 text-sm text-stone-500">
+                  {allVenues.length === 0
+                    ? 'No venues yet — add venues first, or rely on address/city for location.'
+                    : 'No venue assigned for Single mode yet.'}
+                </p>
+              ) : (
+                <div className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-stone-200 p-2">
+                  {displayVenues.map((v) => {
+                    const checked = form.venue_ids.map(String).includes(String(v.id))
+                    const area = v.locality || v.city
+                    const label = area ? `${v.name} (${area})` : v.name
+                    return (
+                      <label
+                        key={v.id}
+                        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-stone-50"
+                      >
+                        <input
+                          type={tenantRestricted ? 'radio' : 'checkbox'}
+                          name="service-venue"
+                          className="rounded border-stone-300 text-brand-600 focus:ring-brand-500"
+                          checked={checked}
+                          onChange={() => toggleVenue(v.id)}
+                        />
+                        <span className="text-stone-800">{label}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
+              <p className="mt-1 text-xs text-stone-500">
+                {tenantRestricted
+                  ? 'Your org is limited to the Super Admin–selected venue.'
+                  : 'If multiple venues are selected, the table shows them in a location dropdown.'}
+              </p>
+            </div>
+          ) : null}
 
           <div>
             <label className={labelClass} htmlFor="svc-web">
@@ -604,7 +921,7 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
 
           <div>
             <label className={labelClass} htmlFor="svc-tags">
-              Tags
+              Services / Tags <span className="text-rose-600">*</span>
             </label>
             <input
               id="svc-tags"
@@ -612,8 +929,77 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
               placeholder="Home Care, Nursing Care, Physiotherapy (comma separated)"
               value={form.tags}
               onChange={(e) => set('tags', e.target.value)}
+              required
             />
             <p className="mt-1 text-xs text-slate-500">Separate multiple tags with commas.</p>
+          </div>
+
+          {editing ? (
+            <label className="flex items-center gap-2 text-sm text-stone-700">
+              <input
+                type="checkbox"
+                className="rounded border-stone-300 text-brand-600 focus:ring-brand-500"
+                checked={form.is_active !== false}
+                onChange={(e) => set('is_active', e.target.checked)}
+              />
+              Active
+            </label>
+          ) : null}
+
+          <div className="rounded-xl border border-stone-200 bg-stone-50/60 p-3">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-stone-400">
+              Quick info
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className={labelClass} htmlFor="svc-price-from">
+                  Starting price from
+                </label>
+                <input
+                  id="svc-price-from"
+                  className={fieldClass}
+                  value={form.starting_price_from}
+                  onChange={(e) => set('starting_price_from', e.target.value)}
+                  placeholder="e.g. 1500"
+                />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="svc-response">
+                  Response time
+                </label>
+                <input
+                  id="svc-response"
+                  className={fieldClass}
+                  value={form.response_time}
+                  onChange={(e) => set('response_time', e.target.value)}
+                  placeholder="e.g. Within 2 hours"
+                />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="svc-advance">
+                  Advance booking
+                </label>
+                <input
+                  id="svc-advance"
+                  className={fieldClass}
+                  value={form.advance_booking}
+                  onChange={(e) => set('advance_booking', e.target.value)}
+                  placeholder="e.g. 24 hours"
+                />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="svc-cancel">
+                  Cancellation
+                </label>
+                <input
+                  id="svc-cancel"
+                  className={fieldClass}
+                  value={form.cancellation}
+                  onChange={(e) => set('cancellation', e.target.value)}
+                  placeholder="e.g. Free until 12h before"
+                />
+              </div>
+            </div>
           </div>
         </form>
       </Modal>

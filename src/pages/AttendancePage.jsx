@@ -156,6 +156,7 @@ const AttendancePage = () => {
   const [hasEmployeePrevious, setHasEmployeePrevious] = useState(false)
   const [employeeStatusFilter, setEmployeeStatusFilter] = useState('ACTIVE')
   const [employeeOrdering, setEmployeeOrdering] = useState('first_name')
+  const [staffTab, setStaffTab] = useState('staff')
   const [selectedId, setSelectedId] = useState('')
   const [statuses, setStatuses] = useState([])
   const [records, setRecords] = useState([])
@@ -280,17 +281,21 @@ const AttendancePage = () => {
         search: q || undefined,
         q: q || undefined,
         isActive,
+        role: staffTab === 'manager' ? 'MANAGER' : undefined,
       })
+      // Prefer server filters (is_active / role). Soft-exclude managers on Staff tab only.
       let list = data.results
-      if (employeeStatusFilter === 'ACTIVE') {
-        list = list.filter((e) => !e.is_terminated && e.is_active !== false)
-      } else if (employeeStatusFilter === 'TERMINATED') {
-        list = list.filter((e) => e.is_terminated || e.is_active === false)
+      if (staffTab === 'staff') {
+        list = list.filter(
+          (e) =>
+            !String(e.primary_role || e.role || '')
+              .toUpperCase()
+              .includes('MANAGER'),
+        )
       }
       setEmployees(list)
-      setEmployeeCount(
-        employeeStatusFilter === 'ALL' ? data.count : list.length || data.count,
-      )
+      // Always use API total — list.length is only the current page after client filters.
+      setEmployeeCount(Number(data.count) || list.length)
       setHasEmployeeNext(Boolean(data.next))
       setHasEmployeePrevious(Boolean(data.previous) || employeePage > 1)
       setSelectedId((prev) => {
@@ -314,6 +319,7 @@ const AttendancePage = () => {
     employeePageSize,
     employeeStatusFilter,
     employeeOrdering,
+    staffTab,
   ])
 
   const onEmployeeSearchChange = (value) => {
@@ -572,11 +578,42 @@ const AttendancePage = () => {
           <div className="grid min-h-[28rem] lg:grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)]">
             <aside className="border-b border-stone-200 lg:border-b-0 lg:border-r">
               <div className="space-y-2 border-b border-stone-100 px-3 py-3">
+                <div
+                  className="inline-flex w-full rounded-lg border border-stone-200 bg-stone-50 p-0.5"
+                  role="tablist"
+                  aria-label="Staff or manager"
+                >
+                  {[
+                    { id: 'staff', label: 'Staff' },
+                    { id: 'manager', label: 'Manager' },
+                  ].map((tab) => {
+                    const active = staffTab === tab.id
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        className={`flex-1 rounded-md px-2 py-1.5 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-brand-500 text-white shadow-sm'
+                            : 'text-stone-600 hover:bg-white hover:text-ink'
+                        }`}
+                        onClick={() => {
+                          setEmployeePage(1)
+                          setStaffTab(tab.id)
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    )
+                  })}
+                </div>
                 <p className="px-1 text-[11px] font-bold uppercase tracking-wide text-stone-400">
-                  Employees
+                  {staffTab === 'manager' ? 'Managers' : 'Staff'}
                 </p>
                 <label className="relative block">
-                  <span className="sr-only">Search employees</span>
+                  <span className="sr-only">Search by name or mobile</span>
                   <FiSearch
                     className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
                     aria-hidden
@@ -584,10 +621,10 @@ const AttendancePage = () => {
                   <input
                     type="search"
                     className={`${fieldClass} !py-1.5 !pl-8 !text-sm`}
-                    placeholder="Search name, ID, phone…"
+                    placeholder="Search by name or mobile…"
                     value={employeeSearch}
                     onChange={(e) => onEmployeeSearchChange(e.target.value)}
-                    aria-label="Search employees"
+                    aria-label="Search by name or mobile"
                   />
                 </label>
                 <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto">

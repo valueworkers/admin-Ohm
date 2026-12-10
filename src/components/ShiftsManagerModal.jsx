@@ -4,7 +4,8 @@ import {
   WEEKDAY_OPTIONS,
   createShift,
   deleteShift,
-  fetchShifts,
+  fetchShift,
+  fetchShiftsList,
   updateShift,
 } from '../api/shifts'
 import ConfirmDialog from './ui/ConfirmDialog'
@@ -68,7 +69,7 @@ const ShiftsManagerModal = ({ open, tenantSlug, canWrite = true, onClose, onChan
     setLoading(true)
     setLoadError('')
     try {
-      setRows(await fetchShifts(tenantSlug))
+      setRows(await fetchShiftsList(tenantSlug))
     } catch (err) {
       setRows([])
       setLoadError(apiErrorMessage(err, 'Could not load shifts.'))
@@ -81,24 +82,34 @@ const ShiftsManagerModal = ({ open, tenantSlug, canWrite = true, onClose, onChan
     load()
   }, [load])
 
+  const formFromRow = (row) => ({
+    name: row.name || '',
+    start_hhmm: row.start_hhmm || String(row.start_time || '').slice(0, 5) || '09:00',
+    end_hhmm: row.end_hhmm || String(row.end_time || '').slice(0, 5) || '17:00',
+    is_overnight: Boolean(row.is_overnight),
+    grace_minutes: row.grace_minutes ?? 0,
+    weekly_off_days: Array.isArray(row.weekly_off_days) ? [...row.weekly_off_days] : [],
+    is_active: row.is_active !== false,
+  })
+
   const openCreate = () => {
     setEditing(null)
     setForm(EMPTY)
     setFormOpen(true)
   }
 
-  const openEdit = (row) => {
+  const openEdit = async (row) => {
     setEditing(row)
-    setForm({
-      name: row.name || '',
-      start_hhmm: row.start_hhmm || String(row.start_time || '').slice(0, 5) || '09:00',
-      end_hhmm: row.end_hhmm || String(row.end_time || '').slice(0, 5) || '17:00',
-      is_overnight: Boolean(row.is_overnight),
-      grace_minutes: row.grace_minutes ?? 0,
-      weekly_off_days: Array.isArray(row.weekly_off_days) ? [...row.weekly_off_days] : [],
-      is_active: row.is_active !== false,
-    })
+    setForm(formFromRow(row))
     setFormOpen(true)
+    if (!tenantSlug || !row?.id) return
+    try {
+      const fresh = await fetchShift(tenantSlug, row.id)
+      setEditing(fresh)
+      setForm(formFromRow(fresh))
+    } catch {
+      /* keep list row values */
+    }
   }
 
   const handleSave = async (e) => {

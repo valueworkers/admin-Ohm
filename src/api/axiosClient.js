@@ -123,7 +123,9 @@ const isSessionSafeUrl = (url) => {
     u.includes('api/catalog/') ||
     u.includes('api/billing/') ||
     u.includes('api/platform/my/tenants') ||
-    u.includes('api/auth/staff-for-hire')
+    u.includes('api/auth/staff-for-hire') ||
+    u.includes('api/auth/shifts') ||
+    u.includes('api/shifts/')
   )
 }
 

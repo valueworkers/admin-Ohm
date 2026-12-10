@@ -343,11 +343,7 @@ const MyTenants = () => {
       <PageHeader
         eyebrow="Your organization"
         title="My tenants"
-        description={
-          tenantSlug
-            ? `Platform → My tenants for ${tenantSlug} (X-Tenant required).`
-            : 'View, edit, and activate tenants linked to your owner account.'
-        }
+        description="View, edit, and activate tenants linked to your owner account."
         actions={
           <button type="button" className={btnGhost} onClick={load} disabled={loading}>
             <FiRefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden />
@@ -357,13 +353,8 @@ const MyTenants = () => {
       />
 
       {!tenantSlug ? (
-        <StatusBanner
-          type="warning"
-          message="Sign in again so tenant_schema can be stored as X-Tenant."
-        />
-      ) : (
-        <StatusBanner type="info" message={`X-Tenant: ${tenantSlug}`} />
-      )}
+        <StatusBanner type="warning" message="Sign in again to load your organization tenants." />
+      ) : null}
 
       {status.message ? <StatusBanner type={status.type} message={status.message} /> : null}
 
