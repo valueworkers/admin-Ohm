@@ -10,7 +10,6 @@ import AttendanceMasterPage from './pages/AttendanceMasterPage'
 import AttendancePage from './pages/AttendancePage'
 import OpsBookingPage from './pages/OpsBookingPage'
 import OpsLobbyPage from './pages/OpsLobbyPage'
-import PlatformBookingsPage from './pages/PlatformBookingsPage'
 import Dashboard from './pages/Dashboard'
 import SuperTablePage from './pages/SuperTablePage'
 import UnmappedPaymentsPage from './pages/UnmappedPaymentsPage'
@@ -31,6 +30,7 @@ import InvoiceDetailPage from './pages/InvoiceDetailPage'
 import InvoicesPage from './pages/InvoicesPage'
 import PaymentDetailPage from './pages/PaymentDetailPage'
 import PaymentsPage from './pages/PaymentsPage'
+import PlatformBookingsPage from './pages/PlatformBookingsPage'
 import QuotationsPage from './pages/QuotationsPage'
 import InventoryManagementPage from './pages/InventoryManagementPage'
 import ResourcesPage from './pages/ResourcesPage'
@@ -51,13 +51,6 @@ import SubscriptionPlans from './pages/platform/SubscriptionPlans'
 import TenantSubscriptions from './pages/platform/TenantSubscriptions'
 import TenantInvoicesPage from './pages/tenant/TenantInvoicesPage'
 import TenantPaymentsPage from './pages/tenant/TenantPaymentsPage'
-import TenantQuotesPage from './pages/tenant/TenantQuotesPage'
-import { useAccess } from './hooks/useAccess'
-
-const ByRole = ({ sa, tenant }) => (useAccess().isSuperAdmin ? sa : tenant)
-
-const SuperOnly = ({ to, children }) =>
-  useAccess().isSuperAdmin ? children : <Navigate to={to} replace />
 
 const App = () => (
   <BrowserRouter>
@@ -92,34 +85,25 @@ const App = () => (
 
           <Route element={<RequireOpsAccess />}>
             <Route path="ops/leads" element={<LeadsPage />} />
-            <Route path="ops/quotations/new" element={<SuperOnly to="/ops/quotations"><QuoteEditorPage /></SuperOnly>} />
-            <Route path="ops/quotations/:quoteId" element={<SuperOnly to="/ops/quotations"><QuoteEditorPage /></SuperOnly>} />
-            <Route path="ops/quotations" element={<ByRole sa={<QuotationsPage />} tenant={<TenantQuotesPage />} />} />
-            <Route
-              path="ops/booking"
-              element={<ByRole sa={<PlatformBookingsPage />} tenant={<OpsBookingPage />} />}
-            />
-            <Route
-              path="ops/lobby"
-              element={<ByRole sa={<Navigate to="/ops/booking" replace />} tenant={<OpsLobbyPage />} />}
-            />
-            <Route path="ops/customer-lobby" element={<Navigate to="/ops/lobby" replace />} />
-            <Route path="ops/invoices/new" element={<SuperOnly to="/ops/invoices"><InvoiceCreatePage /></SuperOnly>} />
-            <Route path="ops/invoices/:invoiceId/edit" element={<SuperOnly to="/ops/invoices"><InvoiceCreatePage /></SuperOnly>} />
-            <Route
-              path="ops/invoices/:invoiceId"
-              element={<SuperOnly to="/ops/invoices"><InvoiceDetailPage /></SuperOnly>}
-            />
-            <Route
-              path="ops/invoices"
-              element={<ByRole sa={<InvoicesPage />} tenant={<TenantInvoicesPage />} />}
-            />
-            <Route path="ops/payments/:paymentId" element={<SuperOnly to="/ops/payments"><PaymentDetailPage /></SuperOnly>} />
-            <Route
-              path="ops/payments"
-              element={<ByRole sa={<PaymentsPage />} tenant={<TenantPaymentsPage />} />}
-            />
+            {/* Platform quotes — same UI for Super User and tenant; X-Tenant only for tenant */}
+            <Route path="ops/quotations/new" element={<QuoteEditorPage />} />
+            <Route path="ops/quotations/:quoteId" element={<QuoteEditorPage />} />
+            <Route path="ops/quotations" element={<QuotationsPage />} />
+            {/* Platform booking / invoices (Apidog platform APIs) */}
+            <Route path="ops/platform-booking" element={<PlatformBookingsPage />} />
+            <Route path="ops/platform-invoices/new" element={<InvoiceCreatePage />} />
+            <Route path="ops/platform-invoices/:invoiceId/edit" element={<InvoiceCreatePage />} />
+            <Route path="ops/platform-invoices/:invoiceId" element={<InvoiceDetailPage />} />
+            <Route path="ops/platform-invoices" element={<InvoicesPage />} />
+            <Route path="ops/platform-payments/:paymentId" element={<PaymentDetailPage />} />
+            <Route path="ops/platform-payments" element={<PaymentsPage />} />
             <Route path="ops/expenses" element={<ExpensesPage />} />
+            {/* Manage Customer — tenant billing APIs (unchanged) */}
+            <Route path="ops/booking" element={<OpsBookingPage />} />
+            <Route path="ops/lobby" element={<OpsLobbyPage />} />
+            <Route path="ops/customer-lobby" element={<Navigate to="/ops/lobby" replace />} />
+            <Route path="ops/invoices" element={<TenantInvoicesPage />} />
+            <Route path="ops/payments" element={<TenantPaymentsPage />} />
           </Route>
 
           <Route element={<RequireSelectedTenant />}>

@@ -1,7 +1,8 @@
+import { FiCreditCard, FiMail, FiMessageCircle } from 'react-icons/fi'
 import { isManPowerLine, uomLabel } from '../features/billing/gstLines'
 import { amountInWords } from '../features/quotes/states'
 import { fmtDate, fmtMoney } from '../features/invoices/store'
-import { btnPrimary } from '../utils/ui'
+import { btnPrimary, btnSecondary } from '../utils/ui'
 
 const PLATFORM = {
   name: 'O-HM Senior Care',
@@ -50,6 +51,7 @@ const InvoiceDocumentPreview = ({
   billToAddress = '',
   billToGstin = '',
   billToEmail = '',
+  billToPhone = '',
   billToState = '',
   yourRef = '',
   notes = '',
@@ -64,9 +66,41 @@ const InvoiceDocumentPreview = ({
   intraState = null,
   statusLabel = '',
   showComplianceBadges = true,
+  showMsmeBadge,
+  showDunsBadge,
+  isSuperAdmin = true,
   electronicSignature = false,
+  showLead = true,
+  /** Resource booking: WhatsApp / Email / Record payment instead of Pay online */
+  patientPayActions = false,
+  onRecordPayment,
+  payBusy = false,
 }) => {
+  const msmeOn = showMsmeBadge != null ? Boolean(showMsmeBadge) : showComplianceBadges
+  const dunsOn = showDunsBadge != null ? Boolean(showDunsBadge) : showComplianceBadges
   const owed = Math.max(0, Number(total) - Number(received || 0))
+
+  const digitsPhone = String(billToPhone || '')
+    .replace(/\D/g, '')
+    .replace(/^0+/, '')
+  const waPhone =
+    digitsPhone.length === 10
+      ? `91${digitsPhone}`
+      : digitsPhone.length >= 10
+        ? digitsPhone
+        : ''
+  const invoiceLabel = number && number !== '—' ? String(number) : 'your invoice'
+  const payMessage = `Hello ${billToName || ''},\n\nPlease find invoice ${invoiceLabel} for ${fmtMoney(total)}.${
+    owed > 0 ? `\nBalance due: ${fmtMoney(owed)}.` : ''
+  }\n\nThank you.`
+  const waHref = waPhone
+    ? `https://wa.me/${waPhone}?text=${encodeURIComponent(payMessage)}`
+    : ''
+  const mailHref = billToEmail
+    ? `mailto:${encodeURIComponent(String(billToEmail).trim())}?subject=${encodeURIComponent(
+        `Invoice ${invoiceLabel}`,
+      )}&body=${encodeURIComponent(payMessage)}`
+    : ''
   const termsList = String(terms || '')
     .split('\n')
     .map((t) => t.trim())
@@ -97,7 +131,12 @@ const InvoiceDocumentPreview = ({
               />
             ) : (
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-ink text-[11px] font-bold text-white">
-                o-
+                {isSuperAdmin
+                  ? 'o-'
+                  : String(sellerName || 'T')
+                      .trim()
+                      .charAt(0)
+                      .toUpperCase() || 'T'}
               </span>
             )}
             <div className="min-w-0">
@@ -148,18 +187,22 @@ const InvoiceDocumentPreview = ({
           </div>
 
           <div className="w-[44%] max-w-[220px] shrink-0 text-right">
-            {showComplianceBadges ? (
+            {msmeOn || dunsOn ? (
               <div className="mb-1.5 flex items-center justify-end gap-2">
-                <img
-                  src={MSME_BADGE}
-                  alt="MSME"
-                  className="h-11 w-11 bg-transparent object-contain"
-                />
-                <img
-                  src={DUNS_BADGE}
-                  alt="D-U-N-S Registered"
-                  className="h-11 w-auto max-w-[96px] bg-transparent object-contain"
-                />
+                {msmeOn ? (
+                  <img
+                    src={MSME_BADGE}
+                    alt="MSME"
+                    className="h-11 w-11 bg-transparent object-contain"
+                  />
+                ) : null}
+                {dunsOn ? (
+                  <img
+                    src={DUNS_BADGE}
+                    alt="D-U-N-S Registered"
+                    className="h-11 w-auto max-w-[96px] bg-transparent object-contain"
+                  />
+                ) : null}
               </div>
             ) : null}
             <p className="text-2xl font-bold uppercase tracking-wide text-brand-700">Tax invoice</p>
@@ -238,13 +281,13 @@ const InvoiceDocumentPreview = ({
         <table className="w-full table-fixed border-collapse text-[9px]">
           <colgroup>
             <col className="w-[5%]" />
-            <col className="w-[28%]" />
+            <col className={showLead ? 'w-[28%]' : 'w-[34%]'} />
             <col className="w-[10%]" />
             <col className="w-[7%]" />
             <col className="w-[8%]" />
             <col className="w-[12%]" />
-            <col className="w-[12%]" />
-            <col className="w-[18%]" />
+            {showLead ? <col className="w-[12%]" /> : null}
+            <col className={showLead ? 'w-[18%]' : 'w-[24%]'} />
           </colgroup>
           <thead>
             <tr className="border-b border-stone-300 text-left uppercase tracking-wide text-stone-500">
@@ -254,7 +297,9 @@ const InvoiceDocumentPreview = ({
               <th className="px-1 py-1.5 text-right font-semibold">Qty</th>
               <th className="px-1 py-1.5 text-right font-semibold">Unit</th>
               <th className="px-1 py-1.5 text-right font-semibold">Price</th>
-              <th className="px-1 py-1.5 text-right font-semibold">Lead</th>
+              {showLead ? (
+                <th className="px-1 py-1.5 text-right font-semibold">Lead</th>
+              ) : null}
               <th className="px-1 py-1.5 text-right font-semibold">Amount</th>
             </tr>
           </thead>
@@ -287,9 +332,11 @@ const InvoiceDocumentPreview = ({
                   <td className="px-1 py-1.5 text-right tabular-nums">
                     {manPower ? '—' : fmtMoney(ln.unitPrice)}
                   </td>
-                  <td className="px-1 py-1.5 text-right text-stone-600">
-                    {ln.leadTime || '—'}
-                  </td>
+                  {showLead ? (
+                    <td className="px-1 py-1.5 text-right text-stone-600">
+                      {ln.leadTime || '—'}
+                    </td>
+                  ) : null}
                   <td className="px-1 py-1.5 text-right font-medium tabular-nums">
                     {manPower ? 'Man power' : fmtMoney(taxable)}
                   </td>
@@ -381,10 +428,58 @@ const InvoiceDocumentPreview = ({
         </div>
 
         <div className="border-t border-stone-100 pt-3">
-          <p className="font-bold text-stone-800">Pay this invoice</p>
-          <button type="button" className={`${btnPrimary} mt-2`} disabled>
-            Pay online →
-          </button>
+          <p className="font-bold text-stone-800">
+            {patientPayActions ? 'Send this invoice' : 'Pay this invoice'}
+          </p>
+          {patientPayActions ? (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {waHref ? (
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={btnSecondary}
+                >
+                  <FiMessageCircle className="h-4 w-4" aria-hidden />
+                  WhatsApp
+                </a>
+              ) : (
+                <button type="button" className={btnSecondary} disabled title="Add patient phone">
+                  <FiMessageCircle className="h-4 w-4" aria-hidden />
+                  WhatsApp
+                </button>
+              )}
+              {mailHref ? (
+                <a href={mailHref} className={btnSecondary}>
+                  <FiMail className="h-4 w-4" aria-hidden />
+                  Email
+                </a>
+              ) : (
+                <button type="button" className={btnSecondary} disabled title="Add patient email">
+                  <FiMail className="h-4 w-4" aria-hidden />
+                  Email
+                </button>
+              )}
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={payBusy || typeof onRecordPayment !== 'function'}
+                onClick={() => onRecordPayment?.()}
+              >
+                <FiCreditCard className="h-4 w-4" aria-hidden />
+                {payBusy ? 'Recording…' : 'Record payment'}
+              </button>
+              {!waPhone && !billToEmail ? (
+                <p className="w-full text-[10px] text-stone-500">
+                  Add patient phone or email in the editor to enable WhatsApp / Email.
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <button type="button" className={`${btnPrimary} mt-2`} disabled>
+              Pay online →
+            </button>
+          )}
         </div>
       </div>
     </div>

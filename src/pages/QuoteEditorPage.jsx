@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { FiArrowDown, FiArrowUp, FiDownload, FiPlus, FiRefreshCw, FiTrash2 } from 'react-icons/fi'
 import StatusBanner from '../components/ui/StatusBanner'
-import TenantOpsPlaceholder from '../components/TenantOpsPlaceholder'
 import { ErrorState, LoadingState } from '../components/ui/PageState'
 import {
   fetchGstCaptcha,
@@ -24,7 +23,6 @@ import {
   updatePlatformQuote,
 } from '../api/quotes'
 import { useAccess } from '../hooks/useAccess'
-import { loadSettingsForMode } from '../features/settings/store'
 import {
   CGST_SGST_RATE_OPTIONS,
   DEFAULT_TERMS,
@@ -38,6 +36,10 @@ import {
   lineGstSplit,
   uomLabel,
 } from '../features/billing/gstLines'
+import {
+  PLATFORM_SELLER,
+  readDocumentSeller,
+} from '../features/billing/documentSeller'
 import {
   IN_STATES,
   SELLER_STATE_CODE,
@@ -60,17 +62,6 @@ import {
   lineMetricValueClass,
 } from '../utils/ui'
 
-const PLATFORM = {
-  name: 'O-HM Senior Care',
-  email: 'support@o-hm.com',
-  address:
-    '#136, 1st Phase, 4th main,\nDoddakammanahalli, Ramanashree Nagar, Bengaluru-560076',
-  phone: '+91 96112 36211',
-  gstin: '29AAZFV4451B1ZP',
-  udyam: 'UDYAM-KR-03-0558282',
-  duns: '581379712',
-}
-
 const MSME_BADGE = '/badges/msme.png'
 const DUNS_BADGE = '/badges/duns.png'
 
@@ -86,71 +77,6 @@ const emptyBrandLink = () => ({
   email: '',
   website: '',
 })
-
-const DEFAULT_BRAND_LINKS = [
-  {
-    id: 'bl-ohm',
-    name: 'O-HM',
-    email: 'connect@o-hm.com',
-    website: 'www.o-hm.com',
-  },
-]
-
-const joinAddress = (...parts) =>
-  parts
-    .map((p) => String(p || '').trim())
-    .filter(Boolean)
-    .join(', ')
-
-/** Platform quotes brand as O-HM; logo/address from account settings when set. */
-const readPlatformSeller = () => {
-  try {
-    const settings = loadSettingsForMode('account', {})
-    const org = settings?.organization || {}
-    const billing = settings?.billing || {}
-    const manualPay = settings?.payments?.manual || {}
-    const sellerAddress =
-      joinAddress(
-        billing.address,
-        org.address_line1,
-        org.address_line2,
-        org.locality,
-        org.city,
-        org.country,
-      ) || PLATFORM.address
-    return {
-      sellerName: PLATFORM.name,
-      sellerEmail: PLATFORM.email,
-      sellerAddress,
-      sellerPhone: String(manualPay.phone || billing.phone || PLATFORM.phone || '').trim(),
-      sellerGstin: billing.gstin || PLATFORM.gstin,
-      sellerUdyam: billing.udyam || org.udyam || PLATFORM.udyam,
-      sellerDuns: billing.duns || org.duns || PLATFORM.duns,
-      logoUrl: String(org.logoUrl || '').trim(),
-      manualPay,
-      contactName: PLATFORM.name,
-      contactEmail: PLATFORM.email,
-      contactPhone: String(manualPay.phone || billing.phone || PLATFORM.phone || '').trim(),
-      contactAddress: sellerAddress,
-    }
-  } catch {
-    return {
-      sellerName: PLATFORM.name,
-      sellerEmail: PLATFORM.email,
-      sellerAddress: PLATFORM.address,
-      sellerPhone: PLATFORM.phone,
-      sellerGstin: PLATFORM.gstin,
-      sellerUdyam: PLATFORM.udyam,
-      sellerDuns: PLATFORM.duns,
-      logoUrl: '',
-      manualPay: {},
-      contactName: PLATFORM.name,
-      contactEmail: PLATFORM.email,
-      contactPhone: PLATFORM.phone,
-      contactAddress: PLATFORM.address,
-    }
-  }
-}
 
 const fmtDate = (d) =>
   d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -170,46 +96,58 @@ const statusBadgeClass = (status) => {
   return 'bg-stone-100 text-stone-700'
 }
 
-const blankForm = () => {
-  const s = readPlatformSeller()
+const blankForm = (s) => ({
+  company: '',
+  legalName: '',
+  attention: '',
+  address: '',
+  gstin: '',
+  stateCode: '',
+  buyerEmail: '',
+  ccEmails: '',
+  bccEmails: '',
+  shipTo: 'Same as above',
+  yourRef: '',
+  quoteNumber: '',
+  validityDays: 30,
+  notes: '',
+  terms: DEFAULT_TERMS,
+  sellerName: s.sellerName,
+  sellerAddress: s.sellerAddress,
+  sellerPhone: s.sellerPhone,
+  sellerGstin: s.sellerGstin,
+  sellerUdyam: s.sellerUdyam,
+  sellerDuns: s.sellerDuns,
+  logoUrl: s.logoUrl,
+  showMsmeBadge: Boolean(s.showMsmeBadge),
+  showDunsBadge: Boolean(s.showDunsBadge),
+  brandLinks: (s.brandLinks || []).map((b) => ({ ...b })),
+  contactName: s.contactName,
+  contactPhone: s.contactPhone,
+  contactEmail: s.contactEmail,
+  showSecondaryContact: false,
+  secondaryContactName: '',
+  secondaryContactPhone: '',
+  secondaryContactEmail: '',
+  showTertiaryContact: false,
+  tertiaryContactName: '',
+  tertiaryContactPhone: '',
+  tertiaryContactEmail: '',
+  lines: [emptyLine()],
+})
+
+const mergeQuoteForm = (quote, sellerDefaults) => {
+  const base = formFromQuote(quote, sellerDefaults)
   return {
-    company: '',
-    legalName: '',
-    attention: '',
-    address: '',
-    gstin: '',
-    stateCode: '',
-    buyerEmail: '',
-    ccEmails: '',
-    bccEmails: '',
-    shipTo: 'Same as above',
-    yourRef: '',
-    quoteNumber: '',
-    validityDays: 30,
-    notes: '',
-    terms: DEFAULT_TERMS,
-    // Header (company letterhead) — editable on the quote
-    sellerName: s.sellerName,
-    sellerAddress: s.sellerAddress,
-    sellerPhone: s.sellerPhone,
-    sellerGstin: s.sellerGstin,
-    sellerUdyam: s.sellerUdyam,
-    sellerDuns: s.sellerDuns,
-    logoUrl: s.logoUrl,
-    brandLinks: DEFAULT_BRAND_LINKS.map((b) => ({ ...b })),
-    // Your contact — primary always; secondary/tertiary optional via +
-    contactName: s.contactName,
-    contactPhone: s.contactPhone,
-    contactEmail: s.contactEmail,
-    showSecondaryContact: false,
-    secondaryContactName: '',
-    secondaryContactPhone: '',
-    secondaryContactEmail: '',
-    showTertiaryContact: false,
-    tertiaryContactName: '',
-    tertiaryContactPhone: '',
-    tertiaryContactEmail: '',
-    lines: [emptyLine()],
+    ...base,
+    showMsmeBadge:
+      base.showMsmeBadge != null
+        ? Boolean(base.showMsmeBadge)
+        : Boolean(sellerDefaults.showMsmeBadge),
+    showDunsBadge:
+      base.showDunsBadge != null
+        ? Boolean(base.showDunsBadge)
+        : Boolean(sellerDefaults.showDunsBadge),
   }
 }
 
@@ -217,7 +155,7 @@ const QuoteEditorPage = () => {
   const navigate = useNavigate()
   const { quoteId } = useParams()
   const isNew = !quoteId || quoteId === 'new'
-  const { canWrite, isSuperAdmin } = useAccess()
+  const { canWrite, isSuperAdmin, tenantId, tenant } = useAccess()
   const [existing, setExisting] = useState(null)
   const [loadingQuote, setLoadingQuote] = useState(!isNew)
   const [loadError, setLoadError] = useState('')
@@ -230,14 +168,20 @@ const QuoteEditorPage = () => {
   const isDraft = isNew || statusKey === 'DRAFT' || isRevising
   const lockedByStatus = Boolean(existing) && !isDraft
   const readOnly = canWrite === false || lockedByStatus
-  const seller = useMemo(() => readPlatformSeller(), [])
+  const seller = useMemo(
+    () => readDocumentSeller({ isSuperAdmin, tenantId, tenant }),
+    // tenantId only — full `tenant` object often changes identity each render
+    // and was resetting the form on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isSuperAdmin, tenantId],
+  )
   const {
     contactName: defaultContactName,
     contactEmail: defaultContactEmail,
     contactPhone: defaultContactPhone,
   } = seller
   const [testEmails, setTestEmails] = useState(() =>
-    [PLATFORM.email, 'ops@o-hm.com'].filter(Boolean),
+    [seller.sellerEmail || PLATFORM_SELLER.email, 'ops@o-hm.com'].filter(Boolean),
   )
   const [testEmailDraft, setTestEmailDraft] = useState('')
   const [pdfBusy, setPdfBusy] = useState(false)
@@ -260,7 +204,7 @@ const QuoteEditorPage = () => {
 
   const [status, setStatus] = useState({ type: '', message: '' })
   const [saving, setSaving] = useState(false)
-  const [form, setForm] = useState(() => blankForm())
+  const [form, setForm] = useState(() => blankForm(seller))
   /** API field keys → message (e.g. buyer_email, lines.0.hsn_sac). */
   const [fieldErrors, setFieldErrors] = useState({})
   /** API keys marked required after blank/required validation failures. */
@@ -300,13 +244,13 @@ const QuoteEditorPage = () => {
   }
 
   useEffect(() => {
-    if (!isSuperAdmin) return undefined
+    const sellerDefaults = readDocumentSeller({ isSuperAdmin, tenantId, tenant })
     if (isNew) {
       setExisting(null)
       setLoadError('')
       setLoadingQuote(false)
       setRevisingFromId(null)
-      setForm(blankForm())
+      setForm(blankForm(sellerDefaults))
       setFieldErrors({})
       return undefined
     }
@@ -320,7 +264,7 @@ const QuoteEditorPage = () => {
         const quote = await fetchPlatformQuoteById(quoteId)
         if (cancelled) return
         setExisting(quote)
-        setForm(formFromQuote(quote))
+        setForm(mergeQuoteForm(quote, sellerDefaults))
       } catch (err) {
         if (cancelled) return
         setExisting(null)
@@ -333,7 +277,9 @@ const QuoteEditorPage = () => {
     return () => {
       cancelled = true
     }
-  }, [quoteId, isNew, isSuperAdmin, reloadKey])
+    // Do not depend on `seller` / `tenant` objects — they change identity each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quoteId, isNew, reloadKey, isSuperAdmin, tenantId])
 
   const validityDays = Math.max(1, Math.min(3650, Number(form.validityDays) || 30))
   const validUntil = useMemo(() => {
@@ -364,13 +310,15 @@ const QuoteEditorPage = () => {
     setForm((f) => ({ ...f, [key]: value }))
   }
 
-  const headerName = form.sellerName || seller.sellerName || PLATFORM.name
+  const headerName = form.sellerName || seller.sellerName || PLATFORM_SELLER.name
   const headerAddress = form.sellerAddress || seller.sellerAddress || ''
   const headerPhone = form.sellerPhone || seller.sellerPhone || ''
   const headerGstin = form.sellerGstin || seller.sellerGstin || ''
   const headerUdyam = form.sellerUdyam || seller.sellerUdyam || ''
   const headerDuns = form.sellerDuns || seller.sellerDuns || ''
   const headerLogo = form.logoUrl || seller.logoUrl || ''
+  const showMsmeBadge = Boolean(form.showMsmeBadge)
+  const showDunsBadge = Boolean(form.showDunsBadge)
   const headerRegLine = [headerPhone, headerGstin && `GSTIN ${headerGstin}`, headerUdyam && `Udyam ${headerUdyam}`, headerDuns && `D-U-N-S ${headerDuns}`]
     .filter(Boolean)
     .join('  ||  ')
@@ -640,7 +588,7 @@ const QuoteEditorPage = () => {
         }
         setRevisingFromId(null)
         setExisting(revised)
-        setForm(formFromQuote(revised))
+        setForm(mergeQuoteForm(revised, seller))
         setStatus({
           type: 'success',
           message: `Quote ${revised.number} revision sent.`,
@@ -674,7 +622,7 @@ const QuoteEditorPage = () => {
         // Send body is {} per Apidog; cc/bcc were saved on create.
         saved = await sendPlatformQuote(saved.id)
         setExisting(saved)
-        setForm(formFromQuote(saved))
+        setForm(mergeQuoteForm(saved, seller))
         setStatus({
           type: 'success',
           message: `Quote ${saved.number} sent.`,
@@ -684,7 +632,7 @@ const QuoteEditorPage = () => {
       }
 
       setExisting(saved)
-      setForm(formFromQuote(saved))
+      setForm(mergeQuoteForm(saved, seller))
       setStatus({
         type: 'success',
         message: `Quote ${saved.number} saved.`,
@@ -727,15 +675,6 @@ const QuoteEditorPage = () => {
   }
 
   const sectionLabel = 'text-[11px] font-bold uppercase tracking-wide text-brand-700'
-
-  if (!isSuperAdmin) {
-    return (
-      <TenantOpsPlaceholder
-        title="Quotes"
-        description="Your organization’s quotes will appear here when tenant quoting is enabled."
-      />
-    )
-  }
 
   if (!isNew && loadingQuote) {
     return (
@@ -888,7 +827,7 @@ const QuoteEditorPage = () => {
       return
     }
     setRevisingFromId(String(existing.id))
-    setForm(formFromQuote(existing))
+    setForm(mergeQuoteForm(existing, seller))
     setStatus({
       type: 'info',
       message:
@@ -990,7 +929,12 @@ const QuoteEditorPage = () => {
               />
             ) : (
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-ink text-[11px] font-bold text-white">
-                o-
+                {isSuperAdmin
+                  ? 'o-'
+                  : String(headerName || 'T')
+                      .trim()
+                      .charAt(0)
+                      .toUpperCase() || 'T'}
               </span>
             )}
             <div className="min-w-0">
@@ -1043,18 +987,24 @@ const QuoteEditorPage = () => {
             </div>
           </div>
           <div className="w-[44%] max-w-[220px] shrink-0 text-right">
-            <div className="mb-1.5 flex items-center justify-end gap-2">
-              <img
-                src={MSME_BADGE}
-                alt="MSME"
-                className="h-11 w-11 bg-transparent object-contain"
-              />
-              <img
-                src={DUNS_BADGE}
-                alt="D-U-N-S Registered"
-                className="h-11 w-auto max-w-[96px] bg-transparent object-contain"
-              />
-            </div>
+            {showMsmeBadge || showDunsBadge ? (
+              <div className="mb-1.5 flex items-center justify-end gap-2">
+                {showMsmeBadge ? (
+                  <img
+                    src={MSME_BADGE}
+                    alt="MSME"
+                    className="h-11 w-11 bg-transparent object-contain"
+                  />
+                ) : null}
+                {showDunsBadge ? (
+                  <img
+                    src={DUNS_BADGE}
+                    alt="D-U-N-S Registered"
+                    className="h-11 w-auto max-w-[96px] bg-transparent object-contain"
+                  />
+                ) : null}
+              </div>
+            ) : null}
             <p className="text-2xl font-bold uppercase tracking-wide text-brand-700">Quotation</p>
             <div className="mt-2 space-y-0.5 text-left text-[10px]">
               <div className="flex justify-between gap-2">
@@ -2230,6 +2180,7 @@ const QuoteEditorPage = () => {
                   value={form.sellerUdyam || ''}
                   onChange={(e) => set('sellerUdyam', e.target.value.toUpperCase())}
                   placeholder="UDYAM-KR-…"
+                  disabled={readOnly}
                 />
               </label>
               <label className="block">
@@ -2239,7 +2190,30 @@ const QuoteEditorPage = () => {
                   value={form.sellerDuns || ''}
                   onChange={(e) => set('sellerDuns', e.target.value.replace(/[^\d]/g, ''))}
                   placeholder="581379712"
+                  disabled={readOnly}
                 />
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-4 border-t border-stone-100 pt-3">
+              <label className="inline-flex items-center gap-2 text-sm text-stone-700">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500/30"
+                  checked={Boolean(form.showMsmeBadge)}
+                  onChange={(e) => set('showMsmeBadge', e.target.checked)}
+                  disabled={readOnly}
+                />
+                Show MSME logo
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm text-stone-700">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500/30"
+                  checked={Boolean(form.showDunsBadge)}
+                  onChange={(e) => set('showDunsBadge', e.target.checked)}
+                  disabled={readOnly}
+                />
+                Show D-U-N-S logo
               </label>
             </div>
 
@@ -2578,7 +2552,7 @@ const QuoteEditorPage = () => {
                   disabled={saving}
                   onClick={() => {
                     setRevisingFromId(null)
-                    if (existing) setForm(formFromQuote(existing))
+                    if (existing) setForm(mergeQuoteForm(existing, seller))
                     setStatus({ type: '', message: '' })
                   }}
                 >

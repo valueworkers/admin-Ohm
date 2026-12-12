@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FiCalendar,
   FiCheck,
   FiChevronLeft,
   FiDownload,
+  FiEye,
   FiFileText,
   FiLayers,
   FiPackage,
@@ -13,7 +14,9 @@ import {
   FiTrash2,
   FiUsers,
 } from 'react-icons/fi'
-import { fetchPatients } from '../api/patients'
+import { fetchCatalogResources } from '../api/catalog'
+import { fetchAllPatients, fetchPatients, patientFullName } from '../api/patients'
+import { QUOTE_LINE_KINDS } from '../api/tenantBilling'
 import { formatPriceRange, getProduct, listProducts } from '../api/products'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import InvoiceDocumentPreview from '../components/InvoiceDocumentPreview'
@@ -26,6 +29,9 @@ import {
   CGST_SGST_RATE_OPTIONS,
   GST_NOT_APPL,
   IGST_RATE_OPTIONS,
+  UOM_OPTIONS,
+  normalizeUom,
+  uomLabel,
 } from '../features/billing/gstLines'
 import { useAccess } from '../hooks/useAccess'
 import { apiErrorMessage } from '../utils/errors'
@@ -162,6 +168,20 @@ const gstLabel = (mode, rate) => {
 }
 
 /** Searchable single-select (patient / resource). */
+const mapPatientOption = (p) => ({
+  id: String(p.id),
+  name: patientFullName(p) || p.name || p.full_name || 'Patient',
+  code: p.patient_id || String(p.id),
+  phone: p.phone || '',
+  email: p.email || '',
+  address: p.address || '',
+  locality: p.locality || '',
+  location_type: p.location_type || '',
+  age: p.age,
+  gender: p.gender || '',
+  is_active: p.is_active !== false,
+})
+
 const SearchPick = ({
   id,
   label,
@@ -171,20 +191,59 @@ const SearchPick = ({
   getLabel,
   getHint,
   placeholder = 'Search…',
+  hasMore = false,
+  loadingMore = false,
+  onReachEnd,
+  onQueryChange,
 }) => {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
+  const listRef = useRef(null)
+  const loadingLock = useRef(false)
   const selected = items.find((i) => String(i.id) === String(value))
+  const serverDriven = typeof onReachEnd === 'function' || typeof onQueryChange === 'function'
+
   const filtered = useMemo(() => {
+    if (serverDriven) return items
     const needle = q.trim().toLowerCase()
-    if (!needle) return items.slice(0, 40)
+    if (!needle) return items.slice(0, 80)
     return items
       .filter((item) => {
-        const hay = `${getLabel(item)} ${getHint?.(item) || ''}`.toLowerCase()
+        const hay = [
+          getLabel(item),
+          getHint?.(item),
+          item?.code,
+          item?.phone,
+          item?.email,
+          item?.locality,
+          item?.name,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
         return hay.includes(needle)
       })
-      .slice(0, 40)
-  }, [items, q, getLabel, getHint])
+      .slice(0, 100)
+  }, [items, q, getLabel, getHint, serverDriven])
+
+  useEffect(() => {
+    if (!onQueryChange) return undefined
+    const t = window.setTimeout(() => onQueryChange(q), 300)
+    return () => window.clearTimeout(t)
+  }, [q, onQueryChange])
+
+  useEffect(() => {
+    loadingLock.current = false
+  }, [loadingMore, items.length])
+
+  const handleScroll = (e) => {
+    if (!onReachEnd || !hasMore || loadingMore || loadingLock.current) return
+    const el = e.currentTarget
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 32) {
+      loadingLock.current = true
+      onReachEnd()
+    }
+  }
 
   return (
     <div className="relative">
@@ -232,10 +291,12 @@ const SearchPick = ({
       )}
       {open ? (
         <ul
+          ref={listRef}
           className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-xl border border-stone-200 bg-white py-1 shadow-lg"
           role="listbox"
+          onScroll={handleScroll}
         >
-          {filtered.length === 0 ? (
+          {filtered.length === 0 && !loadingMore ? (
             <li className="px-3 py-2 text-sm text-stone-500">No matches</li>
           ) : (
             filtered.map((item) => (
@@ -259,6 +320,12 @@ const SearchPick = ({
               </li>
             ))
           )}
+          {loadingMore ? (
+            <li className="px-3 py-2 text-center text-xs text-stone-500">Loading more…</li>
+          ) : null}
+          {!loadingMore && hasMore && filtered.length > 0 ? (
+            <li className="px-3 py-1.5 text-center text-[11px] text-stone-400">Scroll for more</li>
+          ) : null}
         </ul>
       ) : null}
     </div>
@@ -272,6 +339,12 @@ const InventoryManagementPage = () => {
 
   const [tab, setTab] = useState('daily')
   const [patients, setPatients] = useState([])
+  const [patientPickOptions, setPatientPickOptions] = useState([])
+  const [patientPickPage, setPatientPickPage] = useState(1)
+  const [patientPickHasMore, setPatientPickHasMore] = useState(false)
+  const [patientPickLoading, setPatientPickLoading] = useState(false)
+  const [patientPickQuery, setPatientPickQuery] = useState('')
+  const patientPickBusy = useRef(false)
   const [resources, setResources] = useState([])
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogError, setCatalogError] = useState('')
@@ -289,6 +362,13 @@ const InventoryManagementPage = () => {
     variantId: '',
     qty: '1',
     note: '',
+    kind: 'catalog',
+    itemName: '',
+    specification: '',
+    hsn_sac: '9993',
+    uom: 'PCS',
+    unit_price: '',
+    discount_percent: '0',
     gstMode: GST_NOT_APPL,
     gstRate: 0,
   })
@@ -296,6 +376,9 @@ const InventoryManagementPage = () => {
   const [invoicePatientId, setInvoicePatientId] = useState('')
   const [invoiceMonth, setInvoiceMonth] = useState(monthKey())
   const [pdfOpen, setPdfOpen] = useState(false)
+  const [reviewPdfOpen, setReviewPdfOpen] = useState(false)
+  const [invoiceDoc, setInvoiceDoc] = useState(null)
+  const [invoiceReceived, setInvoiceReceived] = useState(0)
 
   useEffect(() => {
     if (!tenantId) {
@@ -305,9 +388,76 @@ const InventoryManagementPage = () => {
     setMaps(loadMaps(tenantId))
   }, [tenantId])
 
+  const loadPatientPickPage = useCallback(
+    async ({ page = 1, search = '', append = false } = {}) => {
+      if (!tenantSlug) {
+        setPatientPickOptions([])
+        setPatientPickHasMore(false)
+        return
+      }
+      if (patientPickBusy.current) return
+      patientPickBusy.current = true
+      setPatientPickLoading(true)
+      try {
+        const res = await fetchPatients(tenantSlug, {
+          page,
+          pageSize: 40,
+          search: search.trim() || undefined,
+          isDeleted: false,
+        })
+        const batch = (res.results || []).map(mapPatientOption)
+        setPatientPickOptions((prev) => {
+          if (!append) return batch
+          const byId = new Map(prev.map((p) => [String(p.id), p]))
+          for (const p of batch) byId.set(String(p.id), p)
+          return [...byId.values()]
+        })
+        setPatientPickPage(page)
+        setPatientPickHasMore(Boolean(res.next) && batch.length > 0)
+        // Keep master list in sync for table / invoice lookups
+        setPatients((prev) => {
+          const byId = new Map(prev.map((p) => [String(p.id), p]))
+          for (const p of batch) byId.set(String(p.id), p)
+          return [...byId.values()]
+        })
+      } catch {
+        if (!append) setPatientPickOptions([])
+        setPatientPickHasMore(false)
+      } finally {
+        setPatientPickLoading(false)
+        patientPickBusy.current = false
+      }
+    },
+    [tenantSlug],
+  )
+
+  const onPatientPickQuery = useCallback(
+    (q) => {
+      setPatientPickQuery(q)
+      loadPatientPickPage({ page: 1, search: q, append: false })
+    },
+    [loadPatientPickPage],
+  )
+
+  const onPatientPickReachEnd = useCallback(() => {
+    if (!patientPickHasMore || patientPickLoading) return
+    loadPatientPickPage({
+      page: patientPickPage + 1,
+      search: patientPickQuery,
+      append: true,
+    })
+  }, [
+    patientPickHasMore,
+    patientPickLoading,
+    patientPickPage,
+    patientPickQuery,
+    loadPatientPickPage,
+  ])
+
   const loadCatalogs = useCallback(async () => {
     if (!tenantSlug) {
       setPatients([])
+      setPatientPickOptions([])
       setResources([])
       setCatalogError('')
       return
@@ -315,33 +465,55 @@ const InventoryManagementPage = () => {
     setCatalogLoading(true)
     setCatalogError('')
     try {
-      const [patientRes, productRes] = await Promise.all([
-        fetchPatients(tenantSlug, { page: 1, pageSize: 200, isActive: true }),
-        listProducts({ limit: 100 }),
+      const [patientListRaw, productRes, catalogRes] = await Promise.all([
+        fetchAllPatients(tenantSlug, { activeOnly: false }).catch(() => []),
+        listProducts({ limit: 250 }).catch(() => ({ products: [] })),
+        fetchCatalogResources(tenantSlug, { pageSize: 200 }).catch(() => ({ results: [] })),
+        loadPatientPickPage({ page: 1, search: '', append: false }),
       ])
-      const patientList = (patientRes?.results || []).map((p) => ({
-        id: String(p.id),
-        name: p.name || p.full_name || 'Patient',
-        code: p.patient_id || String(p.id),
-      }))
+      const patientList = (patientListRaw || []).map(mapPatientOption)
       const productList = (productRes?.products || []).map((p) => ({
         id: String(p.id),
         name: p.name || p.title || 'Resource',
-        unit: 'day',
+        unit: 'PCS',
         rate: rateFromProduct(p),
         priceLabel: formatPriceRange(p),
         hasVariants: Boolean(p.hasVariants),
+        source: 'product',
       }))
-      setPatients(patientList)
-      setResources(productList)
+      const catalogList = (catalogRes?.results || []).map((r) => ({
+        id: `cat-${r.id}`,
+        name: r.name || r.label || 'Resource',
+        unit: 'PCS',
+        rate: 0,
+        priceLabel: '—',
+        hasVariants: false,
+        source: 'catalog',
+        catalogId: String(r.id),
+      }))
+      // Prefer priced products; append catalog resources not already named the same.
+      const productNames = new Set(productList.map((p) => p.name.toLowerCase()))
+      const merged = [
+        ...productList,
+        ...catalogList.filter((c) => !productNames.has(c.name.toLowerCase())),
+      ]
+      if (patientList.length) {
+        setPatients((prev) => {
+          const byId = new Map(patientList.map((p) => [String(p.id), p]))
+          for (const p of prev) {
+            if (!byId.has(String(p.id))) byId.set(String(p.id), p)
+          }
+          return [...byId.values()]
+        })
+      }
+      setResources(merged)
     } catch (err) {
-      setPatients([])
       setResources([])
       setCatalogError(apiErrorMessage(err, 'Could not load patients or resources.'))
     } finally {
       setCatalogLoading(false)
     }
-  }, [tenantSlug])
+  }, [tenantSlug, loadPatientPickPage])
 
   useEffect(() => {
     loadCatalogs()
@@ -376,8 +548,14 @@ const InventoryManagementPage = () => {
       const prev = byResource.get(key) || {
         resourceId: m.resourceId,
         resourceName: m.resourceName,
-        variantLabel: m.variantLabel || '—',
-        unit: m.unit,
+        kind: m.kind || 'catalog',
+        variantLabel: m.variantLabel || m.specification || '—',
+        unit: m.uom || m.unit || 'PCS',
+        uom: m.uom || m.unit || 'PCS',
+        hsn_sac: m.hsn_sac || '',
+        specification: m.specification || '',
+        discount_percent: Number(m.discount_percent) || 0,
+        gstRate: Number(m.gstRate) || 0,
         rate: m.rate,
         qty: 0,
         taxableAmount: 0,
@@ -432,42 +610,6 @@ const InventoryManagementPage = () => {
     return { taxable, cgst, sgst, igst, gst, intraState }
   }, [maps, invoicePatientId, invoiceMonth])
 
-  const formatUsageDates = (dates = []) => {
-    if (!dates.length) return ''
-    const fmt = (iso) => {
-      try {
-        return new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', {
-          day: '2-digit',
-          month: 'short',
-        })
-      } catch {
-        return iso
-      }
-    }
-    if (dates.length <= 6) return dates.map(fmt).join(', ')
-    return `${dates.slice(0, 5).map(fmt).join(', ')} +${dates.length - 5} more`
-  }
-
-  const invoiceDocLines = useMemo(
-    () =>
-      invoiceLines.map((r) => ({
-        id: `${r.resourceId}-${r.variantLabel}`,
-        item: r.resourceName,
-        specification: [
-          r.variantLabel && r.variantLabel !== '—' ? r.variantLabel : '',
-          r.dates?.length ? `Used: ${formatUsageDates(r.dates)}` : '',
-        ]
-          .filter(Boolean)
-          .join(' · '),
-        qty: r.qty,
-        uom: 'DAY',
-        unitPrice: r.rate,
-        taxable: r.taxableAmount,
-        leadTime: r.dayCount ? `${r.dayCount}d` : '—',
-      })),
-    [invoiceLines],
-  )
-
   const sellerSettings = useMemo(() => {
     try {
       return loadSettingsForMode('tenant', { tenantId, tenant }) || {}
@@ -490,10 +632,37 @@ const InventoryManagementPage = () => {
   const selectedVariant = variants.find((v) => v.id === form.variantId)
   const selectedResource = resources.find((r) => r.id === form.resourceId)
   const selectedPatient = patients.find((p) => p.id === form.patientId)
-  const formRate = selectedVariant?.rate ?? selectedResource?.rate ?? 0
-  const formQty = Math.max(1, Number(form.qty) || 1)
-  const formTaxable = formQty * formRate
+
+  const patientPickItems = useMemo(() => {
+    if (!form.patientId) return patientPickOptions
+    const has = patientPickOptions.some((p) => String(p.id) === String(form.patientId))
+    if (has) return patientPickOptions
+    const selected = patients.find((p) => String(p.id) === String(form.patientId))
+    return selected ? [selected, ...patientPickOptions] : patientPickOptions
+  }, [form.patientId, patientPickOptions, patients])
+  const catalogRate = selectedVariant?.rate ?? selectedResource?.rate ?? 0
+  const formRate =
+    form.unit_price !== '' && form.unit_price != null
+      ? Number(form.unit_price) || 0
+      : catalogRate
+  const formQty = Math.max(0.01, Number(form.qty) || 1)
+  const formDisc = Math.min(100, Math.max(0, Number(form.discount_percent) || 0))
+  const formTaxable = Math.round(formQty * formRate * (1 - formDisc / 100) * 100) / 100
   const formGst = calcGst(formTaxable, form.gstMode, form.gstRate)
+  const reviewDocLines = [
+    {
+      id: 'review-1',
+      kind: form.kind || 'catalog',
+      item: form.itemName || selectedResource?.name || 'Resource',
+      specification: form.specification || selectedVariant?.label || '',
+      hsn: form.hsn_sac || '',
+      qty: formQty,
+      uom: normalizeUom(form.uom),
+      unitPrice: formRate,
+      discountPct: formDisc,
+      taxable: formTaxable,
+    },
+  ]
   const monthMaps = useMemo(
     () => maps.filter((m) => String(m.date || '').startsWith(invoiceMonth || '')),
     [maps, invoiceMonth],
@@ -504,19 +673,44 @@ const InventoryManagementPage = () => {
       setVariants([])
       return
     }
+    const resource = resources.find((r) => r.id === resourceId)
+    if (resource?.source === 'catalog' || String(resourceId).startsWith('cat-')) {
+      setVariants([])
+      setForm((f) => ({
+        ...f,
+        resourceId,
+        variantId: '',
+        itemName: resource?.name || f.itemName,
+        specification: '',
+        unit_price: String(resource?.rate || 0),
+        uom: normalizeUom(resource?.unit || f.uom || 'PCS'),
+      }))
+      return
+    }
     setVariantsLoading(true)
     try {
       const detail = await getProduct(resourceId)
       const list = normalizeVariants(detail)
       setVariants(list)
+      const first = list[0]
       setForm((f) => ({
         ...f,
         resourceId,
-        variantId: list[0]?.id || '',
+        variantId: first?.id || '',
+        itemName: resource?.name || detail?.name || f.itemName,
+        specification: first?.label || '',
+        unit_price: String(first?.rate ?? resource?.rate ?? 0),
+        uom: normalizeUom(resource?.unit || f.uom || 'PCS'),
       }))
     } catch {
       setVariants([])
-      setForm((f) => ({ ...f, resourceId, variantId: '' }))
+      setForm((f) => ({
+        ...f,
+        resourceId,
+        variantId: '',
+        itemName: resource?.name || f.itemName,
+        unit_price: String(resource?.rate || 0),
+      }))
     } finally {
       setVariantsLoading(false)
     }
@@ -524,25 +718,37 @@ const InventoryManagementPage = () => {
 
   const openMap = () => {
     const firstResource = resources[0]?.id || ''
+    const first = resources[0]
     setMapStep('edit')
+    setReviewPdfOpen(false)
+    setPatientPickQuery('')
     setForm({
       date: filterDate || todayIso(),
-      patientId: patients[0]?.id || '',
+      patientId: '',
       resourceId: firstResource,
       variantId: '',
       qty: '1',
       note: '',
+      kind: 'catalog',
+      itemName: first?.name || '',
+      specification: '',
+      hsn_sac: '9993',
+      uom: 'PCS',
+      unit_price: String(first?.rate || 0),
+      discount_percent: '0',
       gstMode: GST_NOT_APPL,
       gstRate: 0,
     })
     setVariants([])
     setMapOpen(true)
+    loadPatientPickPage({ page: 1, search: '', append: false })
     if (firstResource) loadVariantsFor(firstResource)
   }
 
   const closeMap = () => {
     setMapOpen(false)
     setMapStep('edit')
+    setReviewPdfOpen(false)
   }
 
   const validateMapForm = () => {
@@ -562,7 +768,19 @@ const InventoryManagementPage = () => {
 
   const goReview = (e) => {
     e.preventDefault()
-    if (!validateMapForm()) return
+    const checked = validateMapForm()
+    if (!checked) return
+    const { resource, variant } = checked
+    const rate = variant?.rate ?? resource?.rate ?? 0
+    setForm((f) => ({
+      ...f,
+      itemName: f.itemName || resource.name,
+      specification: f.specification || variant?.label || '',
+      unit_price: f.unit_price !== '' ? f.unit_price : String(rate),
+      uom: normalizeUom(f.uom || resource.unit || 'PCS'),
+      hsn_sac: f.hsn_sac || '9993',
+      discount_percent: f.discount_percent || '0',
+    }))
     setStatus({ type: '', message: '' })
     setMapStep('review')
   }
@@ -571,11 +789,14 @@ const InventoryManagementPage = () => {
     const checked = validateMapForm()
     if (!checked) return
     const { patient, resource, variant } = checked
-    const qty = Math.max(1, Number(form.qty) || 1)
-    const rate = variant?.rate ?? resource?.rate ?? 0
-    const taxable = qty * rate
+    const qty = Math.max(0.01, Number(form.qty) || 1)
+    const rate = formRate
+    const disc = formDisc
+    const taxable = Math.round(qty * rate * (1 - disc / 100) * 100) / 100
     const gst = calcGst(taxable, form.gstMode, form.gstRate)
-    const sizeLabel = variant?.label || '—'
+    const sizeLabel = form.specification || variant?.label || '—'
+    const itemName = String(form.itemName || resource.name).trim() || resource.name
+    const uom = normalizeUom(form.uom || 'PCS')
     const row = {
       id: uid(),
       date: form.date,
@@ -583,10 +804,15 @@ const InventoryManagementPage = () => {
       patientName: patient.name,
       patientCode: patient.code,
       resourceId: resource.id,
-      resourceName: resource.name,
+      resourceName: itemName,
+      kind: form.kind || 'catalog',
       variantId: variant?.id || '',
       variantLabel: sizeLabel,
-      unit: resource.unit,
+      unit: uom,
+      uom,
+      hsn_sac: String(form.hsn_sac || '').trim(),
+      specification: String(form.specification || '').trim(),
+      discount_percent: disc,
       rate,
       qty,
       note: String(form.note || '').trim(),
@@ -601,10 +827,11 @@ const InventoryManagementPage = () => {
     }
     persist([row, ...maps])
     closeMap()
+    setReviewPdfOpen(false)
     setFilterDate(form.date)
     setStatus({
       type: 'success',
-      message: `Mapped ${resource.name}${sizeLabel !== '—' ? ` (${sizeLabel})` : ''} → ${patient.name} for ${form.date}.`,
+      message: `Mapped ${itemName}${sizeLabel !== '—' ? ` (${sizeLabel})` : ''} → ${patient.name} for ${form.date}.`,
     })
   }
 
@@ -623,20 +850,32 @@ const InventoryManagementPage = () => {
     try {
         downloadExcelTable(
         `inventory-invoice-${invoicePatient.code}-${invoiceMonth}`,
-        ['Resource', 'Size / variant', 'Unit', 'Days', 'Qty', 'Rate', 'Taxable', 'GST', 'Amount'],
+        [
+          'Kind',
+          'Item',
+          'Specification',
+          'HSN/SAC',
+          'UOM',
+          'Qty',
+          'Unit price',
+          'Disc %',
+          'GST %',
+          'Total',
+        ],
         [
           ...invoiceLines.map((r) => [
+            r.kind || 'catalog',
             r.resourceName,
-            r.variantLabel || '—',
-            r.unit,
-            r.dayCount,
+            r.variantLabel || r.specification || '—',
+            r.hsn_sac || '—',
+            uomLabel(r.uom || r.unit),
             r.qty,
             r.rate,
-            r.taxableAmount,
-            r.gstAmount,
+            Number(r.discount_percent) || 0,
+            Number(r.gstRate) || 0,
             r.amount,
           ]),
-          ['', '', '', '', '', '', '', 'Total', invoiceTotal],
+          ['', '', '', '', '', '', '', '', 'Total', invoiceTotal],
         ],
       )
       setStatus({ type: 'success', message: 'Excel downloaded.' })
@@ -645,11 +884,57 @@ const InventoryManagementPage = () => {
     }
   }
 
+  const buildInvoiceDoc = () => {
+    const monthEnd = invoiceMonth
+      ? new Date(
+          Number(invoiceMonth.slice(0, 4)),
+          Number(invoiceMonth.slice(5, 7)),
+          0,
+        ).toISOString()
+      : ''
+    return {
+      sellerName: sellerOrg.name || tenant?.name || 'Organization',
+      sellerAddress: sellerAddress || '',
+      sellerPhone: sellerOrg.phone || '',
+      sellerGstin: sellerBilling.gstin || '',
+      sellerEmail: sellerOrg.email || sellerBilling.billingEmail || '',
+      logoUrl: sellerOrg.logoUrl || '',
+      number: `INV-${invoiceMonth || '—'}-${invoicePatient?.code || 'DRAFT'}`,
+      date: monthEnd,
+      dueDate: '',
+      terms:
+        'Payment as agreed for resource usage this billing month.\nSubject to laws of India.',
+      notes: `Resource usage for ${invoiceMonth || '—'}. Generated from Resource Booking.`,
+      billToName: invoicePatient?.name || '—',
+      billToAttention: invoicePatient?.code || '',
+      billToEmail: invoicePatient?.email || '',
+      billToAddress: invoicePatient?.address || invoicePatient?.locality || '',
+      billToPhone: invoicePatient?.phone || '',
+      yourRef: invoiceMonth || '',
+      lines: invoiceLines.map((r) => ({
+        id: `${r.resourceId}-${r.variantLabel}`,
+        kind: r.kind || 'catalog',
+        item: r.resourceName,
+        specification: r.specification || r.variantLabel || '',
+        hsn: r.hsn_sac || '9993',
+        qty: r.qty,
+        uom: normalizeUom(r.uom || r.unit || 'PCS'),
+        unitPrice: r.rate,
+        discountPct: Number(r.discount_percent) || 0,
+        gstRate: Number(r.gstRate) || 0,
+        taxable: r.taxableAmount,
+        total: r.amount,
+      })),
+    }
+  }
+
   const exportPdf = () => {
     if (!invoicePatient || !invoiceLines.length) {
       setStatus({ type: 'error', message: 'Nothing to print for this patient / month.' })
       return
     }
+    setInvoiceReceived(0)
+    setInvoiceDoc(buildInvoiceDoc())
     setPdfOpen(true)
   }
 
@@ -657,13 +942,74 @@ const InventoryManagementPage = () => {
     window.print()
   }
 
+  const recordInvoicePayment = () => {
+    // Platform / billing record-payment API not wired yet — keep UI ready.
+    setStatus({
+      type: 'error',
+      message:
+        'Record payment API is not ready yet. WhatsApp and Email can still be used to send this invoice.',
+    })
+  }
+
+  const patchInvoiceDoc = (key, value) => {
+    setInvoiceDoc((d) => (d ? { ...d, [key]: value } : d))
+  }
+
+  const patchInvoiceLine = (lineId, key, value) => {
+    setInvoiceDoc((d) => {
+      if (!d) return d
+      return {
+        ...d,
+        lines: (d.lines || []).map((ln) => {
+          if (ln.id !== lineId) return ln
+          const next = { ...ln, [key]: value }
+          const qty = Number(next.qty) || 0
+          const price = Number(next.unitPrice) || 0
+          const disc = Math.min(100, Math.max(0, Number(next.discountPct) || 0))
+          const gstPct = Number(next.gstRate) || 0
+          next.taxable = Math.round(qty * price * (1 - disc / 100) * 100) / 100
+          next.total = Math.round(next.taxable * (1 + gstPct / 100) * 100) / 100
+          return next
+        }),
+      }
+    })
+  }
+
+  const onInvoiceLogoFile = (file) => {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      patchInvoiceDoc('logoUrl', String(reader.result || ''))
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const invoiceDocTotals = useMemo(() => {
+    const lines = invoiceDoc?.lines || []
+    const subtotal = lines.reduce((s, ln) => s + (Number(ln.taxable) || 0), 0)
+    const total = lines.reduce(
+      (s, ln) => s + (Number(ln.total) || Number(ln.taxable) || 0),
+      0,
+    )
+    const gst = Math.max(0, total - subtotal)
+    return {
+      subtotal,
+      cgst: invoiceGstTotals.intraState === true ? gst / 2 : 0,
+      sgst: invoiceGstTotals.intraState === true ? gst / 2 : 0,
+      igst: invoiceGstTotals.intraState === false ? gst : 0,
+      gst,
+      total,
+      intraState: invoiceGstTotals.intraState,
+    }
+  }, [invoiceDoc?.lines, invoiceGstTotals.intraState])
+
   if (!tenantId || !tenantSlug) {
     return (
       <div className="space-y-4">
         <PageHeader
           eyebrow={isSuperAdmin ? 'Tenant' : 'Manage Customer'}
-          title="Inventory Management"
-          description="Map resources to patients daily; generate month-end invoices."
+          title="Resource Booking"
+          description="Fetch patients & resources, map daily, review like quotations, preview PDF, then save."
         />
         <Panel className="p-5">
           <EmptyState
@@ -680,8 +1026,8 @@ const InventoryManagementPage = () => {
     <div className="space-y-5">
       <PageHeader
         eyebrow={tenant?.name || 'Manage Customer'}
-        title="Inventory Management"
-        description="Assign resources to patients by day, then roll up a month-end invoice."
+        title="Resource Booking"
+        description="Map resources to patients daily — review with UOM & quote columns, preview PDF, then save."
         actions={
           <div className="flex flex-wrap gap-2">
             <button
@@ -835,9 +1181,10 @@ const InventoryManagementPage = () => {
                         <tr>
                           <th className="px-4 py-3 text-left">Patient</th>
                           <th className="px-4 py-3 text-left">Resource</th>
-                          <th className="px-4 py-3 text-left">Size</th>
+                          <th className="px-4 py-3 text-left">Specification</th>
+                          <th className="px-4 py-3 text-left">UOM</th>
                           <th className="px-4 py-3 text-right">Qty</th>
-                          <th className="px-4 py-3 text-right">Cost</th>
+                          <th className="px-4 py-3 text-right">Unit price</th>
                           <th className="px-4 py-3 text-right">GST</th>
                           <th className="px-4 py-3 text-right">Amount</th>
                           <th className="px-4 py-3 text-left">Note</th>
@@ -866,8 +1213,11 @@ const InventoryManagementPage = () => {
                             <td className="px-4 py-3 text-stone-700">{row.resourceName}</td>
                             <td className="px-4 py-3">
                               <span className="inline-flex rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-800 ring-1 ring-brand-100/80">
-                                {row.variantLabel || '—'}
+                                {row.specification || row.variantLabel || '—'}
                               </span>
+                            </td>
+                            <td className="px-4 py-3 text-xs font-semibold text-stone-600">
+                              {uomLabel(row.uom || row.unit)}
                             </td>
                             <td className="px-4 py-3 text-right tabular-nums">{row.qty}</td>
                             <td className="px-4 py-3 text-right tabular-nums text-stone-600">
@@ -1018,14 +1368,16 @@ const InventoryManagementPage = () => {
                     <table className="min-w-full text-sm">
                       <thead className={tableHeadClass}>
                         <tr>
-                          <th className="px-4 py-3 text-left">Resource</th>
-                          <th className="px-4 py-3 text-left">Size</th>
-                          <th className="px-4 py-3 text-left">Usage dates</th>
-                          <th className="px-4 py-3 text-right">Days</th>
+                          <th className="px-4 py-3 text-left">Kind</th>
+                          <th className="px-4 py-3 text-left">Item</th>
+                          <th className="px-4 py-3 text-left">Specification</th>
+                          <th className="px-4 py-3 text-left">HSN/SAC</th>
+                          <th className="px-4 py-3 text-left">UOM</th>
                           <th className="px-4 py-3 text-right">Qty</th>
-                          <th className="px-4 py-3 text-right">Taxable</th>
-                          <th className="px-4 py-3 text-right">GST</th>
-                          <th className="px-4 py-3 text-right">Amount</th>
+                          <th className="px-4 py-3 text-right">Unit price</th>
+                          <th className="px-4 py-3 text-right">Disc %</th>
+                          <th className="px-4 py-3 text-right">GST %</th>
+                          <th className="px-4 py-3 text-right">Total</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1034,24 +1386,32 @@ const InventoryManagementPage = () => {
                             key={`${r.resourceId}-${r.variantLabel}`}
                             className="border-t border-stone-100 hover:bg-stone-50/80"
                           >
+                            <td className="px-4 py-3 text-xs font-semibold capitalize text-stone-600">
+                              {r.kind || 'catalog'}
+                            </td>
                             <td className="px-4 py-3 font-medium text-stone-900">
                               {r.resourceName}
                             </td>
                             <td className="px-4 py-3">
                               <span className="inline-flex rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700 ring-1 ring-stone-200">
-                                {r.variantLabel || '—'}
+                                {r.specification || r.variantLabel || '—'}
                               </span>
                             </td>
-                            <td className="max-w-[14rem] px-4 py-3 text-xs text-stone-600">
-                              {formatUsageDates(r.dates) || '—'}
+                            <td className="px-4 py-3 text-xs tabular-nums text-stone-600">
+                              {r.hsn_sac || '—'}
                             </td>
-                            <td className="px-4 py-3 text-right tabular-nums">{r.dayCount}</td>
+                            <td className="px-4 py-3 text-xs font-semibold text-stone-600">
+                              {uomLabel(r.uom || r.unit)}
+                            </td>
                             <td className="px-4 py-3 text-right tabular-nums">{r.qty}</td>
                             <td className="px-4 py-3 text-right tabular-nums text-stone-600">
-                              {money.format(r.taxableAmount)}
+                              {money.format(r.rate)}
                             </td>
                             <td className="px-4 py-3 text-right tabular-nums text-stone-500">
-                              {money.format(r.gstAmount || 0)}
+                              {Number(r.discount_percent) || 0}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums text-stone-500">
+                              {Number(r.gstRate) || 0}
                             </td>
                             <td className="px-4 py-3 text-right font-semibold tabular-nums text-ink">
                               {money.format(r.amount)}
@@ -1062,7 +1422,7 @@ const InventoryManagementPage = () => {
                       <tfoot>
                         <tr className="border-t border-stone-200 bg-stone-50">
                           <td
-                            colSpan={7}
+                            colSpan={9}
                             className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wide text-stone-500"
                           >
                             Total
@@ -1093,9 +1453,17 @@ const InventoryManagementPage = () => {
                 <FiChevronLeft className="h-4 w-4" aria-hidden />
                 Back
               </button>
+              <button
+                type="button"
+                className={btnSecondary}
+                onClick={() => setReviewPdfOpen(true)}
+              >
+                <FiEye className="h-4 w-4" aria-hidden />
+                Preview PDF
+              </button>
               <button type="button" className={btnPrimary} onClick={confirmSaveMap}>
                 <FiCheck className="h-4 w-4" aria-hidden />
-                Confirm save
+                Save
               </button>
             </>
           ) : (
@@ -1129,12 +1497,20 @@ const InventoryManagementPage = () => {
               <SearchPick
                 id="inv-map-patient"
                 label="Patient"
-                items={patients}
+                items={patientPickItems}
                 value={form.patientId}
                 onChange={(id) => setForm((f) => ({ ...f, patientId: id }))}
                 getLabel={(p) => p.name}
-                getHint={(p) => p.code}
-                placeholder="Search patient name or code…"
+                getHint={(p) =>
+                  [p.code, p.phone, p.locality || p.location_type]
+                    .filter(Boolean)
+                    .join(' · ')
+                }
+                placeholder="Search patient name, code, or phone…"
+                hasMore={patientPickHasMore}
+                loadingMore={patientPickLoading}
+                onReachEnd={onPatientPickReachEnd}
+                onQueryChange={onPatientPickQuery}
               />
             </div>
 
@@ -1165,7 +1541,14 @@ const InventoryManagementPage = () => {
                       <button
                         key={v.id}
                         type="button"
-                        onClick={() => setForm((f) => ({ ...f, variantId: v.id }))}
+                        onClick={() =>
+                          setForm((f) => ({
+                            ...f,
+                            variantId: v.id,
+                            specification: v.label,
+                            unit_price: String(v.rate ?? 0),
+                          }))
+                        }
                         className={`rounded-xl border px-3 py-3 text-left transition-colors duration-150 ${
                           active
                             ? 'border-brand-500 bg-brand-50 ring-2 ring-brand-500/20'
@@ -1191,12 +1574,11 @@ const InventoryManagementPage = () => {
                   <span className="font-semibold tabular-nums text-ink">
                     {money.format(selectedResource?.rate || 0)}
                   </span>
-                  /day
                 </div>
               )}
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label className={labelClass} htmlFor="inv-qty">
                   Qty
@@ -1204,13 +1586,30 @@ const InventoryManagementPage = () => {
                 <input
                   id="inv-qty"
                   type="number"
-                  min="1"
-                  step="1"
+                  min="0.01"
+                  step="0.01"
                   required
                   className={fieldClass}
                   value={form.qty}
                   onChange={(e) => setForm((f) => ({ ...f, qty: e.target.value }))}
                 />
+              </div>
+              <div>
+                <label className={labelClass} htmlFor="inv-uom">
+                  UOM
+                </label>
+                <select
+                  id="inv-uom"
+                  className={fieldClass}
+                  value={form.uom}
+                  onChange={(e) => setForm((f) => ({ ...f, uom: e.target.value }))}
+                >
+                  {UOM_OPTIONS.map((u) => (
+                    <option key={u.value} value={u.value}>
+                      {u.label}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className={labelClass} htmlFor="inv-note">
@@ -1322,110 +1721,304 @@ const InventoryManagementPage = () => {
             </div>
           </form>
         ) : (
-          <div className="overflow-hidden rounded-2xl border border-stone-300 bg-white shadow-sm">
-            <div className="space-y-3 p-4 text-[11px] leading-relaxed text-stone-700">
-              <div className="flex items-start justify-between gap-4 border-b border-stone-200 pb-3">
+          <div className="space-y-4">
+            <div className="grid gap-3 border-b border-stone-100 pb-3 sm:grid-cols-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">
+                  Patient
+                </p>
+                <p className="mt-1 text-sm font-semibold text-stone-900">
+                  {selectedPatient?.name || '—'}
+                </p>
+                <p className="text-xs text-stone-500">{selectedPatient?.code}</p>
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">
+                  Date
+                </p>
+                <p className="mt-1 text-sm font-semibold text-stone-900">{formatDay(form.date)}</p>
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">GST</p>
+                <p className="mt-1 text-sm font-semibold text-stone-900">
+                  {gstLabel(form.gstMode, form.gstRate)}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-stone-500">
+              Edit line fields (same as Quotations), preview PDF, then save.
+            </p>
+
+            <div className="space-y-3 rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">
-                    Inventory mapping
-                  </p>
-                  <p className="mt-1 text-lg font-bold tracking-tight text-brand-700">
-                    {tenant?.name || 'Tenant'}
-                  </p>
-                  <p className="mt-0.5 text-[10px] text-stone-500">Draft preview · local only</p>
+                  <label className={labelClass} htmlFor="rev-kind">
+                    Kind
+                  </label>
+                  <select
+                    id="rev-kind"
+                    className={fieldClass}
+                    value={form.kind}
+                    onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
+                  >
+                    {QUOTE_LINE_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <div className="text-right text-[10px]">
-                  <div className="flex justify-end gap-2">
-                    <span className="text-stone-500">Date</span>
-                    <span className="font-semibold text-stone-900">{formatDay(form.date)}</span>
-                  </div>
-                  <div className="mt-0.5 flex justify-end gap-2">
-                    <span className="text-stone-500">GST</span>
-                    <span className="text-stone-800">{gstLabel(form.gstMode, form.gstRate)}</span>
-                  </div>
+                <div>
+                  <label className={labelClass} htmlFor="rev-item">
+                    Item
+                  </label>
+                  <input
+                    id="rev-item"
+                    className={fieldClass}
+                    value={form.itemName}
+                    onChange={(e) => setForm((f) => ({ ...f, itemName: e.target.value }))}
+                    placeholder="Resource / item name"
+                  />
                 </div>
               </div>
-
-              <div className="grid gap-3 border-b border-stone-100 pb-3 sm:grid-cols-2">
+              <div>
+                <label className={labelClass} htmlFor="rev-spec">
+                  Specification
+                </label>
+                <input
+                  id="rev-spec"
+                  className={fieldClass}
+                  value={form.specification}
+                  onChange={(e) => setForm((f) => ({ ...f, specification: e.target.value }))}
+                  placeholder="Size / variant"
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">
-                    Patient
-                  </p>
-                  <p className="mt-1 font-semibold text-stone-900">
-                    {selectedPatient?.name || '—'}
-                  </p>
-                  <p className="text-stone-500">{selectedPatient?.code}</p>
+                  <label className={labelClass} htmlFor="rev-hsn">
+                    HSN/SAC
+                  </label>
+                  <input
+                    id="rev-hsn"
+                    className={fieldClass}
+                    value={form.hsn_sac}
+                    onChange={(e) => setForm((f) => ({ ...f, hsn_sac: e.target.value }))}
+                  />
                 </div>
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">
-                    Resource
-                  </p>
-                  <p className="mt-1 font-semibold text-stone-900">
-                    {selectedResource?.name || '—'}
-                  </p>
-                  <p className="text-stone-500">
-                    {selectedVariant?.label || 'Default'}
-                    {form.note ? ` · ${form.note}` : ''}
-                  </p>
+                  <label className={labelClass} htmlFor="rev-uom">
+                    UOM
+                  </label>
+                  <select
+                    id="rev-uom"
+                    className={fieldClass}
+                    value={form.uom}
+                    onChange={(e) => setForm((f) => ({ ...f, uom: e.target.value }))}
+                  >
+                    {UOM_OPTIONS.map((u) => (
+                      <option key={u.value} value={u.value}>
+                        {u.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="rev-qty">
+                    Qty
+                  </label>
+                  <input
+                    id="rev-qty"
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    className={fieldClass}
+                    value={form.qty}
+                    onChange={(e) => setForm((f) => ({ ...f, qty: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="rev-price">
+                    Unit price
+                  </label>
+                  <input
+                    id="rev-price"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={fieldClass}
+                    value={form.unit_price}
+                    onChange={(e) => setForm((f) => ({ ...f, unit_price: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="rev-disc">
+                    Disc %
+                  </label>
+                  <input
+                    id="rev-disc"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    className={fieldClass}
+                    value={form.discount_percent}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, discount_percent: e.target.value }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="rev-gst">
+                    GST %
+                  </label>
+                  <select
+                    id="rev-gst"
+                    className={fieldClass}
+                    value={
+                      form.gstMode === GST_NOT_APPL ? GST_NOT_APPL : Number(form.gstRate) || 0
+                    }
+                    onChange={(e) => {
+                      const v = e.target.value
+                      if (v === GST_NOT_APPL) {
+                        setForm((f) => ({ ...f, gstMode: GST_NOT_APPL, gstRate: 0 }))
+                      } else {
+                        setForm((f) => ({
+                          ...f,
+                          gstMode: f.gstMode === GST_NOT_APPL ? 'cgst_sgst' : f.gstMode,
+                          gstRate: Number(v) || 0,
+                        }))
+                      }
+                    }}
+                  >
+                    <option value={GST_NOT_APPL}>N/A</option>
+                    {IGST_RATE_OPTIONS.map((o) => (
+                      <option key={o.rate} value={o.rate}>
+                        {o.label}%
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
+              <div className="flex flex-wrap justify-end gap-4 text-sm">
+                <span className="tabular-nums text-stone-500">
+                  Taxable · {money.format(formTaxable)}
+                </span>
+                <span className="font-semibold tabular-nums text-ink">
+                  Total · {money.format(formGst.grand)}
+                </span>
+              </div>
+            </div>
 
-              <table className="w-full border-collapse text-[11px]">
-                <thead>
-                  <tr className="border-b border-stone-200 text-left text-[10px] uppercase tracking-wide text-stone-500">
-                    <th className="py-1.5 pr-2 font-semibold">Item</th>
-                    <th className="py-1.5 pr-2 text-right font-semibold">Qty</th>
-                    <th className="py-1.5 pr-2 text-right font-semibold">Rate</th>
-                    <th className="py-1.5 text-right font-semibold">Taxable</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr className="border-b border-stone-100">
-                    <td className="py-2 pr-2">
-                      <p className="font-medium text-stone-900">{selectedResource?.name}</p>
-                      <p className="text-stone-500">{selectedVariant?.label || '—'}</p>
-                    </td>
-                    <td className="py-2 pr-2 text-right tabular-nums">{formQty}</td>
-                    <td className="py-2 pr-2 text-right tabular-nums">{money.format(formRate)}</td>
-                    <td className="py-2 text-right font-medium tabular-nums">
-                      {money.format(formTaxable)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-
-              <div className="flex justify-end">
-                <div className="min-w-[160px] space-y-0.5 border border-stone-200 bg-stone-50 px-2.5 py-2 text-[10px]">
-                  <div className="flex justify-between gap-4">
-                    <span className="text-stone-500">Subtotal</span>
-                    <span className="tabular-nums">{money.format(formTaxable)}</span>
-                  </div>
-                  {form.gstMode === 'cgst_sgst' ? (
-                    <>
-                      <div className="flex justify-between gap-4">
-                        <span className="text-stone-500">CGST</span>
-                        <span className="tabular-nums">{money.format(formGst.cgst)}</span>
-                      </div>
-                      <div className="flex justify-between gap-4">
-                        <span className="text-stone-500">SGST</span>
-                        <span className="tabular-nums">{money.format(formGst.sgst)}</span>
-                      </div>
-                    </>
-                  ) : form.gstMode === 'igst' ? (
+            <div className="flex justify-end">
+              <div className="min-w-[180px] space-y-0.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-sm">
+                <div className="flex justify-between gap-4">
+                  <span className="text-stone-500">Subtotal</span>
+                  <span className="tabular-nums">{money.format(formTaxable)}</span>
+                </div>
+                {form.gstMode === 'cgst_sgst' ? (
+                  <>
                     <div className="flex justify-between gap-4">
-                      <span className="text-stone-500">IGST</span>
-                      <span className="tabular-nums">{money.format(formGst.igst)}</span>
+                      <span className="text-stone-500">CGST</span>
+                      <span className="tabular-nums">{money.format(formGst.cgst)}</span>
                     </div>
-                  ) : null}
-                  <div className="flex justify-between gap-4 border-t border-stone-200 pt-1 font-bold text-stone-900">
-                    <span>Total</span>
-                    <span className="tabular-nums">{money.format(formGst.grand)}</span>
+                    <div className="flex justify-between gap-4">
+                      <span className="text-stone-500">SGST</span>
+                      <span className="tabular-nums">{money.format(formGst.sgst)}</span>
+                    </div>
+                  </>
+                ) : form.gstMode === 'igst' ? (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-stone-500">IGST</span>
+                    <span className="tabular-nums">{money.format(formGst.igst)}</span>
                   </div>
+                ) : (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-stone-500">GST</span>
+                    <span className="tabular-nums">—</span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-4 border-t border-stone-200 pt-1 font-bold text-stone-900">
+                  <span>Total</span>
+                  <span className="tabular-nums">{money.format(formGst.grand)}</span>
                 </div>
               </div>
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={reviewPdfOpen}
+        title="Mapping PDF preview"
+        xl
+        onClose={() => setReviewPdfOpen(false)}
+        footer={
+          <>
+            <button type="button" className={btnSecondary} onClick={() => setReviewPdfOpen(false)}>
+              Close
+            </button>
+            <button
+              type="button"
+              className={btnPrimary}
+              onClick={() => {
+                setReviewPdfOpen(false)
+                confirmSaveMap()
+              }}
+            >
+              <FiCheck className="h-4 w-4" aria-hidden />
+              Save mapping
+            </button>
+            <button type="button" className={btnSecondary} onClick={() => window.print()}>
+              <FiFileText className="h-4 w-4" aria-hidden />
+              Print / Save PDF
+            </button>
+          </>
+        }
+      >
+        <div className="inventory-invoice-print max-h-[70vh] overflow-y-auto">
+          <InvoiceDocumentPreview
+            sellerName={sellerOrg.name || tenant?.name || 'Organization'}
+            sellerAddress={sellerAddress || ''}
+            sellerPhone={sellerOrg.phone || ''}
+            sellerGstin={sellerBilling.gstin || ''}
+            sellerEmail={sellerOrg.email || sellerBilling.billingEmail || ''}
+            logoUrl={sellerOrg.logoUrl || ''}
+            number={`MAP-${form.date || 'DRAFT'}-${selectedPatient?.code || 'NEW'}`}
+            date={form.date ? `${form.date}T00:00:00` : undefined}
+            dueDate=""
+            terms="Resource booking mapping draft.\nSubject to laws of India."
+            billToName={selectedPatient?.name || '—'}
+            billToAttention={selectedPatient?.code || ''}
+            billToEmail={selectedPatient?.email || ''}
+            billToPhone={selectedPatient?.phone || ''}
+            yourRef={form.date || ''}
+            notes={form.note || `Resource mapped for ${formatDay(form.date)}.`}
+            lines={reviewDocLines}
+            subtotal={formTaxable}
+            cgstTotal={formGst.cgst}
+            sgstTotal={formGst.sgst}
+            igstTotal={formGst.igst}
+            gstAmount={formGst.gstAmount}
+            total={formGst.grand}
+            received={0}
+            intraState={
+              form.gstMode === 'cgst_sgst' ? true : form.gstMode === 'igst' ? false : null
+            }
+            statusLabel="Resource booking"
+            showComplianceBadges={false}
+            showLead={false}
+            electronicSignature
+            patientPayActions
+            onRecordPayment={() => {
+              setStatus({
+                type: 'error',
+                message:
+                  'Record payment API is not ready yet. WhatsApp and Email can still be used to send this invoice.',
+              })
+            }}
+          />
+        </div>
       </Modal>
 
       <ConfirmDialog
@@ -1447,12 +2040,22 @@ const InventoryManagementPage = () => {
 
       <Modal
         open={pdfOpen}
-        title="Invoice PDF"
-        xl
-        onClose={() => setPdfOpen(false)}
+        title="Invoice PDF editor"
+        full
+        onClose={() => {
+          setPdfOpen(false)
+          setInvoiceDoc(null)
+        }}
         footer={
           <>
-            <button type="button" className={btnSecondary} onClick={() => setPdfOpen(false)}>
+            <button
+              type="button"
+              className={btnSecondary}
+              onClick={() => {
+                setPdfOpen(false)
+                setInvoiceDoc(null)
+              }}
+            >
               Close
             </button>
             <button type="button" className={btnPrimary} onClick={printInvoicePdf}>
@@ -1462,45 +2065,374 @@ const InventoryManagementPage = () => {
           </>
         }
       >
-        <div className="inventory-invoice-print max-h-[70vh] overflow-y-auto">
-          <InvoiceDocumentPreview
-            sellerName={sellerOrg.name || tenant?.name || 'Organization'}
-            sellerAddress={sellerAddress || ''}
-            sellerPhone={sellerOrg.phone || ''}
-            sellerGstin={sellerBilling.gstin || ''}
-            sellerEmail={sellerOrg.email || sellerBilling.billingEmail || ''}
-            logoUrl={sellerOrg.logoUrl || ''}
-            number={`INV-${invoiceMonth || '—'}-${invoicePatient?.code || 'DRAFT'}`}
-            date={
-              invoiceMonth
-                ? new Date(
-                    Number(invoiceMonth.slice(0, 4)),
-                    Number(invoiceMonth.slice(5, 7)),
-                    0,
-                  ).toISOString()
-                : undefined
-            }
-            dueDate=""
-            terms={'Payment as agreed for resource usage this billing month.\nSubject to laws of India.'}
-            billToName={invoicePatient?.name || '—'}
-            billToAttention={invoicePatient?.code || ''}
-            billToEmail=""
-            yourRef={invoiceMonth || ''}
-            notes={`Inventory usage for ${invoiceMonth || '—'}. Generated from Inventory Management.`}
-            lines={invoiceDocLines}
-            subtotal={invoiceGstTotals.taxable}
-            cgstTotal={invoiceGstTotals.cgst}
-            sgstTotal={invoiceGstTotals.sgst}
-            igstTotal={invoiceGstTotals.igst}
-            gstAmount={invoiceGstTotals.gst}
-            total={invoiceTotal}
-            received={0}
-            intraState={invoiceGstTotals.intraState}
-            statusLabel="Inventory invoice"
-            showComplianceBadges={false}
-            electronicSignature
-          />
-        </div>
+        {invoiceDoc ? (
+          <div className="grid max-h-[75vh] gap-4 lg:grid-cols-2">
+            <div className="inventory-invoice-print min-h-0 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2">
+              <InvoiceDocumentPreview
+                sellerName={invoiceDoc.sellerName}
+                sellerAddress={invoiceDoc.sellerAddress}
+                sellerPhone={invoiceDoc.sellerPhone}
+                sellerGstin={invoiceDoc.sellerGstin}
+                sellerEmail={invoiceDoc.sellerEmail}
+                logoUrl={invoiceDoc.logoUrl}
+                number={invoiceDoc.number}
+                date={invoiceDoc.date || undefined}
+                dueDate={invoiceDoc.dueDate || ''}
+                terms={invoiceDoc.terms}
+                billToName={invoiceDoc.billToName}
+                billToAttention={invoiceDoc.billToAttention}
+                billToEmail={invoiceDoc.billToEmail}
+                billToPhone={invoiceDoc.billToPhone}
+                billToAddress={invoiceDoc.billToAddress}
+                yourRef={invoiceDoc.yourRef}
+                notes={invoiceDoc.notes}
+                lines={invoiceDoc.lines}
+                subtotal={invoiceDocTotals.subtotal}
+                cgstTotal={invoiceDocTotals.cgst}
+                sgstTotal={invoiceDocTotals.sgst}
+                igstTotal={invoiceDocTotals.igst}
+                gstAmount={invoiceDocTotals.gst}
+                total={invoiceDocTotals.total}
+                received={invoiceReceived}
+                intraState={invoiceDocTotals.intraState}
+                statusLabel="Resource booking invoice"
+                showComplianceBadges={false}
+                showLead={false}
+                electronicSignature
+                patientPayActions
+                onRecordPayment={recordInvoicePayment}
+              />
+            </div>
+
+            <div className="min-h-0 space-y-4 overflow-y-auto pr-1">
+              <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-stone-400">
+                  Header & logo
+                </p>
+                <div className="flex flex-wrap items-start gap-3">
+                  {invoiceDoc.logoUrl ? (
+                    <img
+                      src={invoiceDoc.logoUrl}
+                      alt=""
+                      className="h-14 w-14 rounded-lg border border-stone-200 object-contain bg-white"
+                    />
+                  ) : (
+                    <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-ink text-xs font-bold text-white">
+                      Logo
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="block w-full text-xs text-stone-600 file:mr-2 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-brand-800"
+                      onChange={(e) => onInvoiceLogoFile(e.target.files?.[0])}
+                    />
+                    <input
+                      className={fieldClass}
+                      placeholder="Or paste logo URL"
+                      value={invoiceDoc.logoUrl?.startsWith('data:') ? '' : invoiceDoc.logoUrl}
+                      onChange={(e) => patchInvoiceDoc('logoUrl', e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="inv-doc-seller">
+                    Organization name
+                  </label>
+                  <input
+                    id="inv-doc-seller"
+                    className={fieldClass}
+                    value={invoiceDoc.sellerName}
+                    onChange={(e) => patchInvoiceDoc('sellerName', e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="inv-doc-addr">
+                    Address
+                  </label>
+                  <textarea
+                    id="inv-doc-addr"
+                    rows={2}
+                    className={fieldClass}
+                    value={invoiceDoc.sellerAddress}
+                    onChange={(e) => patchInvoiceDoc('sellerAddress', e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelClass} htmlFor="inv-doc-phone">
+                      Phone
+                    </label>
+                    <input
+                      id="inv-doc-phone"
+                      className={fieldClass}
+                      value={invoiceDoc.sellerPhone}
+                      onChange={(e) => patchInvoiceDoc('sellerPhone', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="inv-doc-email">
+                      Email
+                    </label>
+                    <input
+                      id="inv-doc-email"
+                      className={fieldClass}
+                      value={invoiceDoc.sellerEmail}
+                      onChange={(e) => patchInvoiceDoc('sellerEmail', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="inv-doc-gstin">
+                      GSTIN
+                    </label>
+                    <input
+                      id="inv-doc-gstin"
+                      className={fieldClass}
+                      value={invoiceDoc.sellerGstin}
+                      onChange={(e) => patchInvoiceDoc('sellerGstin', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="inv-doc-number">
+                      Invoice #
+                    </label>
+                    <input
+                      id="inv-doc-number"
+                      className={fieldClass}
+                      value={invoiceDoc.number}
+                      onChange={(e) => patchInvoiceDoc('number', e.target.value)}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-stone-400">
+                  Bill to
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label className={labelClass} htmlFor="inv-doc-billto">
+                      Patient / client
+                    </label>
+                    <input
+                      id="inv-doc-billto"
+                      className={fieldClass}
+                      value={invoiceDoc.billToName}
+                      onChange={(e) => patchInvoiceDoc('billToName', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="inv-doc-attn">
+                      Attention / code
+                    </label>
+                    <input
+                      id="inv-doc-attn"
+                      className={fieldClass}
+                      value={invoiceDoc.billToAttention}
+                      onChange={(e) => patchInvoiceDoc('billToAttention', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="inv-doc-bill-email">
+                      Email
+                    </label>
+                    <input
+                      id="inv-doc-bill-email"
+                      type="email"
+                      className={fieldClass}
+                      value={invoiceDoc.billToEmail}
+                      onChange={(e) => patchInvoiceDoc('billToEmail', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="inv-doc-bill-phone">
+                      Phone (WhatsApp)
+                    </label>
+                    <input
+                      id="inv-doc-bill-phone"
+                      className={fieldClass}
+                      value={invoiceDoc.billToPhone || ''}
+                      onChange={(e) => patchInvoiceDoc('billToPhone', e.target.value)}
+                      placeholder="10-digit mobile"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className={labelClass} htmlFor="inv-doc-bill-addr">
+                      Address
+                    </label>
+                    <textarea
+                      id="inv-doc-bill-addr"
+                      rows={2}
+                      className={fieldClass}
+                      value={invoiceDoc.billToAddress}
+                      onChange={(e) => patchInvoiceDoc('billToAddress', e.target.value)}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-stone-400">
+                  Line items
+                </p>
+                <div className="space-y-3">
+                  {(invoiceDoc.lines || []).map((ln) => (
+                    <div
+                      key={ln.id}
+                      className="space-y-2 rounded-lg border border-stone-100 bg-stone-50/80 p-3"
+                    >
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <label className={labelClass}>Kind</label>
+                          <select
+                            className={fieldClass}
+                            value={ln.kind || 'catalog'}
+                            onChange={(e) => patchInvoiceLine(ln.id, 'kind', e.target.value)}
+                          >
+                            {QUOTE_LINE_KINDS.map((k) => (
+                              <option key={k} value={k}>
+                                {k}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className={labelClass}>Item</label>
+                          <input
+                            className={fieldClass}
+                            value={ln.item}
+                            onChange={(e) => patchInvoiceLine(ln.id, 'item', e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className={labelClass}>Specification</label>
+                        <input
+                          className={fieldClass}
+                          value={ln.specification}
+                          onChange={(e) =>
+                            patchInvoiceLine(ln.id, 'specification', e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        <div>
+                          <label className={labelClass}>HSN/SAC</label>
+                          <input
+                            className={fieldClass}
+                            value={ln.hsn}
+                            onChange={(e) => patchInvoiceLine(ln.id, 'hsn', e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelClass}>UOM</label>
+                          <select
+                            className={fieldClass}
+                            value={ln.uom}
+                            onChange={(e) => patchInvoiceLine(ln.id, 'uom', e.target.value)}
+                          >
+                            {UOM_OPTIONS.map((u) => (
+                              <option key={u.value} value={u.value}>
+                                {u.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className={labelClass}>Qty</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            className={fieldClass}
+                            value={ln.qty}
+                            onChange={(e) => patchInvoiceLine(ln.id, 'qty', e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelClass}>Unit price</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            className={fieldClass}
+                            value={ln.unitPrice}
+                            onChange={(e) =>
+                              patchInvoiceLine(ln.id, 'unitPrice', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label className={labelClass}>Disc %</label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.01"
+                            className={fieldClass}
+                            value={ln.discountPct ?? 0}
+                            onChange={(e) =>
+                              patchInvoiceLine(ln.id, 'discountPct', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label className={labelClass}>GST %</label>
+                          <select
+                            className={fieldClass}
+                            value={ln.gstRate ?? 0}
+                            onChange={(e) =>
+                              patchInvoiceLine(ln.id, 'gstRate', Number(e.target.value) || 0)
+                            }
+                          >
+                            <option value={0}>N/A</option>
+                            {IGST_RATE_OPTIONS.map((o) => (
+                              <option key={o.rate} value={o.rate}>
+                                {o.label}%
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <p className="text-right text-xs font-semibold tabular-nums text-ink">
+                        Total · {money.format(ln.total ?? ln.taxable)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="space-y-3 rounded-xl border border-stone-200 bg-white p-4">
+                <div>
+                  <label className={labelClass} htmlFor="inv-doc-notes">
+                    Notes
+                  </label>
+                  <textarea
+                    id="inv-doc-notes"
+                    rows={2}
+                    className={fieldClass}
+                    value={invoiceDoc.notes}
+                    onChange={(e) => patchInvoiceDoc('notes', e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="inv-doc-terms">
+                    Terms
+                  </label>
+                  <textarea
+                    id="inv-doc-terms"
+                    rows={3}
+                    className={fieldClass}
+                    value={invoiceDoc.terms}
+                    onChange={(e) => patchInvoiceDoc('terms', e.target.value)}
+                  />
+                </div>
+              </section>
+            </div>
+          </div>
+        ) : null}
       </Modal>
 
       <style>{`

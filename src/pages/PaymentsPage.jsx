@@ -11,7 +11,6 @@ import DraggableTh from '../components/ui/DraggableTh'
 import Modal from '../components/ui/Modal'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
-import TenantOpsPlaceholder from '../components/TenantOpsPlaceholder'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
 import {
   fmtDate,
@@ -150,7 +149,7 @@ const renderPaymentCell = (colId, p) => {
 
 const PaymentsPage = () => {
   const navigate = useNavigate()
-  const { isSuperAdmin, canWrite } = useAccess()
+  const { isSuperAdmin, canWrite, tenantId: sessionTenantId } = useAccess()
   const [payments, setPayments] = useState([])
   const [tenants, setTenants] = useState([])
   const [invoices, setInvoices] = useState([])
@@ -186,24 +185,19 @@ const PaymentsPage = () => {
   }, [isSuperAdmin])
 
   const loadInvoicesList = useCallback(async () => {
-    if (!isSuperAdmin) return
     try {
       setInvoices(await fetchInvoices({ page: 1, pageSize: 100 }))
     } catch {
       setInvoices([])
     }
-  }, [isSuperAdmin])
+  }, [])
 
   const load = useCallback(async () => {
-    if (!isSuperAdmin) {
-      setLoading(false)
-      return
-    }
     setLoading(true)
     setError('')
     try {
       const { results } = await fetchPlatformPayments({
-        tenant: tenantFilter || undefined,
+        tenant: isSuperAdmin ? tenantFilter || undefined : undefined,
         status: statusFilter === 'ALL' ? undefined : statusFilter,
         page: 1,
         pageSize: 100,
@@ -282,17 +276,23 @@ const PaymentsPage = () => {
   })
   const successTotal = successInView.reduce((s, p) => s + (Number(p.amount) || 0), 0)
 
+  const effectiveFormTenantId =
+    form.tenantId || (!isSuperAdmin ? sessionTenantId : '') || ''
+
   const invoicesForTenant = useMemo(() => {
-    if (!form.tenantId) return invoices
+    if (!effectiveFormTenantId) return invoices
     return invoices.filter(
-      (inv) => !inv.tenantId || String(inv.tenantId) === String(form.tenantId),
+      (inv) =>
+        !inv.tenantId || String(inv.tenantId) === String(effectiveFormTenantId),
     )
-  }, [invoices, form.tenantId])
+  }, [invoices, effectiveFormTenantId])
 
   const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }))
 
   const openCreate = () => {
-    setForm(emptyForm())
+    const base = emptyForm()
+    if (!isSuperAdmin && sessionTenantId) base.tenantId = String(sessionTenantId)
+    setForm(base)
     setFormError('')
     setBanner({ type: '', message: '' })
     setModalOpen(true)
@@ -341,8 +341,15 @@ const PaymentsPage = () => {
     }))
   }
 
+  const resolveTenantId = () =>
+    form.tenantId || (!isSuperAdmin ? sessionTenantId : '') || ''
+
   const validate = () => {
-    if (!form.tenantId) return 'Select a tenant.'
+    if (!resolveTenantId()) {
+      return isSuperAdmin
+        ? 'Select a tenant.'
+        : 'No tenant selected. Pick a tenant in the header.'
+    }
     if (!form.invoiceId) return 'Select an invoice.'
     const amount = Number(form.amount)
     if (!form.amount || Number.isNaN(amount) || amount <= 0) return 'Enter a valid amount.'
@@ -365,7 +372,7 @@ const PaymentsPage = () => {
     setFormError('')
     try {
       const row = await createPlatformPayment({
-        tenantId: form.tenantId,
+        tenantId: resolveTenantId(),
         invoiceId: form.invoiceId,
         amount: form.amount,
         currency: form.currency,
@@ -388,21 +395,12 @@ const PaymentsPage = () => {
     }
   }
 
-  if (!isSuperAdmin) {
-    return (
-      <TenantOpsPlaceholder
-        title="Collections"
-        description="Your organization’s payment history will appear here when tenant payments are enabled."
-      />
-    )
-  }
-
   return (
     <div className="sc-page-enter space-y-4">
       <PageHeader
-        eyebrow="Platform · Billing"
+        eyebrow="Operations"
         title="Collections"
-        description={`${filtered.length} platform payment${
+        description={`${filtered.length} payment${
           filtered.length === 1 ? '' : 's'
         } · ${fmtMoney(successTotal)} succeeded in this view.`}
         actions={
@@ -477,21 +475,23 @@ const PaymentsPage = () => {
                 autoComplete="off"
               />
             </label>
-            <label className="block sm:w-56">
-              <span className={labelClass}>Tenant</span>
-              <select
-                className={fieldClass}
-                value={tenantFilter}
-                onChange={(e) => setTenantFilter(e.target.value)}
-              >
-                <option value="">All tenants</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {isSuperAdmin ? (
+              <label className="block sm:w-56">
+                <span className={labelClass}>Tenant</span>
+                <select
+                  className={fieldClass}
+                  value={tenantFilter}
+                  onChange={(e) => setTenantFilter(e.target.value)}
+                >
+                  <option value="">All tenants</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <label className="block sm:w-44">
               <span className={labelClass}>Method</span>
               <select
@@ -612,11 +612,11 @@ const PaymentsPage = () => {
                       <tr
                         key={p.id}
                         className="cursor-pointer hover:bg-slate-50 focus-within:bg-slate-50"
-                        onClick={() => navigate(`/ops/payments/${p.id}`)}
+                        onClick={() => navigate(`/ops/platform-payments/${p.id}`)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault()
-                            navigate(`/ops/payments/${p.id}`)
+                            navigate(`/ops/platform-payments/${p.id}`)
                           }
                         }}
                         tabIndex={0}
@@ -647,25 +647,27 @@ const PaymentsPage = () => {
           ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block sm:col-span-2">
-              <span className={labelClass}>
-                Tenant <span className="text-rose-600">*</span>
-              </span>
-              <select
-                className={fieldClass}
-                value={form.tenantId}
-                onChange={(e) => onTenantChange(e.target.value)}
-                disabled={saving}
-                required
-              >
-                <option value="">Select tenant</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {isSuperAdmin ? (
+              <label className="block sm:col-span-2">
+                <span className={labelClass}>
+                  Tenant <span className="text-rose-600">*</span>
+                </span>
+                <select
+                  className={fieldClass}
+                  value={form.tenantId}
+                  onChange={(e) => onTenantChange(e.target.value)}
+                  disabled={saving}
+                  required
+                >
+                  <option value="">Select tenant</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
 
             <label className="block sm:col-span-2">
               <span className={labelClass}>

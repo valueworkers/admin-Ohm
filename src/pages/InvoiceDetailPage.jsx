@@ -10,7 +10,6 @@ import {
 import InvoiceDocumentPreview from '../components/InvoiceDocumentPreview'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import StatusBanner from '../components/ui/StatusBanner'
-import TenantOpsPlaceholder from '../components/TenantOpsPlaceholder'
 import { ErrorState, LoadingState } from '../components/ui/PageState'
 import { useAccess } from '../hooks/useAccess'
 import { loadSettingsForMode } from '../features/settings/store'
@@ -127,7 +126,7 @@ const DueInvoiceView = ({ record, canWrite, status, setStatus }) => {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wide text-brand-700">
-            <Link to="/ops/invoices" className="hover:underline">
+            <Link to="/ops/platform-invoices" className="hover:underline">
               Invoices
             </Link>
             <span className="text-stone-300"> / </span>
@@ -166,7 +165,7 @@ const DueInvoiceView = ({ record, canWrite, status, setStatus }) => {
             </span>
           </p>
         </div>
-        <Link to="/ops/invoices" className={btnSecondary}>
+        <Link to="/ops/platform-invoices" className={btnSecondary}>
           Back
         </Link>
       </div>
@@ -513,7 +512,7 @@ const DueInvoiceView = ({ record, canWrite, status, setStatus }) => {
 const InvoiceDetailPage = () => {
   const { invoiceId } = useParams()
   const navigate = useNavigate()
-  const { canWrite, isSuperAdmin } = useAccess()
+  const { canWrite } = useAccess()
   const [record, setRecord] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -526,10 +525,6 @@ const InvoiceDetailPage = () => {
   const [raiseBusy, setRaiseBusy] = useState(false)
 
   useEffect(() => {
-    if (!isSuperAdmin) {
-      setLoading(false)
-      return undefined
-    }
     let cancelled = false
     ;(async () => {
       setLoading(true)
@@ -559,7 +554,7 @@ const InvoiceDetailPage = () => {
     return () => {
       cancelled = true
     }
-  }, [invoiceId, isSuperAdmin, reloadKey])
+  }, [invoiceId, reloadKey])
 
   const handleDelete = async () => {
     if (canWrite === false || !record) return
@@ -568,7 +563,7 @@ const InvoiceDetailPage = () => {
     try {
       await deletePlatformInvoice(record.id)
       setConfirmDelete(false)
-      navigate('/ops/invoices')
+      navigate('/ops/platform-invoices')
     } catch (err) {
       setStatus({
         type: 'error',
@@ -576,15 +571,6 @@ const InvoiceDetailPage = () => {
       })
       setDeleting(false)
     }
-  }
-
-  if (!isSuperAdmin) {
-    return (
-      <TenantOpsPlaceholder
-        title="Invoices"
-        description="Your organization’s invoices will appear here when tenant billing is enabled."
-      />
-    )
   }
 
   if (loading) {
@@ -599,7 +585,7 @@ const InvoiceDetailPage = () => {
           onRetry={() => setReloadKey((k) => k + 1)}
         />
         <div className="text-center">
-          <Link to="/ops/invoices" className={btnSecondary}>
+          <Link to="/ops/platform-invoices" className={btnSecondary}>
             Back to invoices
           </Link>
         </div>
@@ -615,7 +601,7 @@ const InvoiceDetailPage = () => {
           <p className="mt-1 text-sm text-rose-700">
             It may have been removed, or the link is wrong.
           </p>
-          <Link to="/ops/invoices" className={`${btnPrimary} mt-4 inline-flex`}>
+          <Link to="/ops/platform-invoices" className={`${btnPrimary} mt-4 inline-flex`}>
             Back to invoices
           </Link>
         </div>
@@ -732,7 +718,7 @@ const InvoiceDetailPage = () => {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wide text-brand-700">
-            <Link to="/ops/invoices" className="hover:underline">
+            <Link to="/ops/platform-invoices" className="hover:underline">
               Invoices
             </Link>
             <span className="text-stone-300"> / </span>
@@ -781,10 +767,10 @@ const InvoiceDetailPage = () => {
               Ref · {record.yourRef}
             </span>
           ) : null}
-          {canWrite !== false && isSuperAdmin ? (
+          {canWrite !== false ? (
             <>
               {String(record.status || '').toUpperCase() === 'DRAFT' ? (
-                <Link to={`/ops/invoices/${record.id}/edit`} className={btnSecondary}>
+                <Link to={`/ops/platform-invoices/${record.id}/edit`} className={btnSecondary}>
                   Edit draft
                 </Link>
               ) : null}
@@ -799,7 +785,7 @@ const InvoiceDetailPage = () => {
               ) : null}
             </>
           ) : null}
-          <Link to="/ops/invoices" className={btnSecondary}>
+          <Link to="/ops/platform-invoices" className={btnSecondary}>
             Back
           </Link>
         </div>
@@ -868,9 +854,8 @@ const InvoiceDetailPage = () => {
                 {pdfBusy ? 'Downloading…' : 'Download PDF'}
               </button>
               {canWrite !== false &&
-              isSuperAdmin &&
               String(record.status || '').toUpperCase() === 'DRAFT' ? (
-                <Link to={`/ops/invoices/${record.id}/edit`} className={btnSecondary}>
+                <Link to={`/ops/platform-invoices/${record.id}/edit`} className={btnSecondary}>
                   Edit draft
                 </Link>
               ) : null}

@@ -78,7 +78,7 @@ export const FEATURE_CATALOG = [
   },
   {
     key: 'inventory_management',
-    label: 'Inventory Management',
+    label: 'Resource Booking',
     description: 'Stock and inventory for customers.',
     group: 'Manage Customer',
     core: true,

@@ -199,6 +199,10 @@ export const normalizePlatformQuote = (row = {}) => {
       sellerUdyam: row.seller_udyam || row.udyam || '',
       sellerDuns: row.seller_duns || row.duns || '',
       logoUrl: row.logo_url || row.seller_logo || '',
+      showMsmeBadge:
+        row.show_msme_badge != null ? Boolean(row.show_msme_badge) : undefined,
+      showDunsBadge:
+        row.show_duns_badge != null ? Boolean(row.show_duns_badge) : undefined,
       brandLinks: Array.isArray(row.brand_links)
         ? row.brand_links.map((b, i) => ({
             id: b.id || `bl-${i}`,
@@ -479,8 +483,15 @@ export const buildPlatformQuotePayload = (
     packing: money2(packingVal, 0),
     charges_gst_rate: money2(chargesRateVal, 18),
     brand_links: brandLinks,
+    seller_name: String(form.sellerName || '').trim(),
+    seller_address: String(form.sellerAddress || '').trim(),
+    seller_phone: String(form.sellerPhone || '').trim(),
+    seller_gstin: String(form.sellerGstin || '').trim(),
     seller_udyam: String(form.sellerUdyam || '').trim(),
     seller_duns: String(form.sellerDuns || '').trim(),
+    logo_url: String(form.logoUrl || '').trim(),
+    show_msme_badge: Boolean(form.showMsmeBadge),
+    show_duns_badge: Boolean(form.showDunsBadge),
     contact_name: String(form.contactName || '').trim(),
     contact_phone: String(form.contactPhone || '').trim(),
     contact_email: String(form.contactEmail || '').trim(),

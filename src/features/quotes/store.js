@@ -316,8 +316,8 @@ const daysBetween = (fromIso, toIso) => {
   return Math.max(1, Math.round(ms / 86400000))
 }
 
-export const formFromQuote = (quote) => {
-  const s = demoPayload({})
+export const formFromQuote = (quote, sellerDefaults = {}) => {
+  const s = { ...demoPayload({}), ...sellerDefaults }
   const p = quote?.payload && typeof quote.payload === 'object' ? quote.payload : {}
   const validityDays =
     p.validityDays != null

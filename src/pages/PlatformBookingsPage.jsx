@@ -12,7 +12,6 @@ import ConfirmDialog from '../components/ui/ConfirmDialog'
 import Modal from '../components/ui/Modal'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
-import TenantOpsPlaceholder from '../components/TenantOpsPlaceholder'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
 import { useAccess } from '../hooks/useAccess'
 import { apiErrorMessage } from '../utils/errors'
@@ -101,7 +100,7 @@ const fromLocalInput = (local) => {
 }
 
 const PlatformBookingsPage = () => {
-  const { isSuperAdmin, canWrite } = useAccess()
+  const { isSuperAdmin, canWrite, tenantId: sessionTenantId } = useAccess()
   const [rows, setRows] = useState([])
   const [tenants, setTenants] = useState([])
   const [loading, setLoading] = useState(true)
@@ -131,15 +130,11 @@ const PlatformBookingsPage = () => {
   }, [isSuperAdmin])
 
   const load = useCallback(async () => {
-    if (!isSuperAdmin) {
-      setLoading(false)
-      return
-    }
     setLoading(true)
     setError('')
     try {
       const { results } = await fetchPlatformBookings({
-        tenant: tenantFilter || undefined,
+        tenant: isSuperAdmin ? tenantFilter || undefined : undefined,
         status: statusFilter || undefined,
         page: 1,
         pageSize: 100,
@@ -171,7 +166,9 @@ const PlatformBookingsPage = () => {
 
   const openCreate = () => {
     setEditing(null)
-    setForm(emptyForm())
+    const base = emptyForm()
+    if (!isSuperAdmin && sessionTenantId) base.tenant = String(sessionTenantId)
+    setForm(base)
     setFormError('')
     setModalOpen(true)
   }
@@ -200,8 +197,15 @@ const PlatformBookingsPage = () => {
     setFormError('')
   }
 
+  const resolveTenantId = () =>
+    form.tenant || (!isSuperAdmin ? sessionTenantId : '') || ''
+
   const validateForm = () => {
-    if (!form.tenant) return 'Select a tenant.'
+    if (!resolveTenantId()) {
+      return isSuperAdmin
+        ? 'Select a tenant.'
+        : 'No tenant selected. Pick a tenant in the header.'
+    }
     if (!String(form.title || '').trim()) return 'Title is required.'
     if (!form.bookingType) return 'Booking type is required.'
     if (!form.status) return 'Status is required.'
@@ -215,7 +219,7 @@ const PlatformBookingsPage = () => {
   }
 
   const bookingPayload = () => ({
-    tenant: form.tenant,
+    tenant: resolveTenantId(),
     title: form.title,
     bookingType: form.bookingType,
     status: form.status,
@@ -291,15 +295,6 @@ const PlatformBookingsPage = () => {
     }
   }
 
-  if (!isSuperAdmin) {
-    return (
-      <TenantOpsPlaceholder
-        title="Bookings"
-        description="Platform bookings for Super Admin operations appear here."
-      />
-    )
-  }
-
   const colCount = canWrite !== false ? 9 : 8
 
   return (
@@ -307,7 +302,11 @@ const PlatformBookingsPage = () => {
       <PageHeader
         eyebrow="Operations"
         title="Bookings"
-        description="Platform bookings with tenants (onboarding, consultation, training)."
+        description={
+          isSuperAdmin
+            ? 'Platform bookings across tenants (onboarding, consultation, training).'
+            : 'Platform bookings for your organization.'
+        }
         actions={
           <div className="flex flex-wrap gap-2">
             <button
@@ -371,21 +370,23 @@ const PlatformBookingsPage = () => {
       <StatusBanner type={banner.type} message={banner.message} />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-        <label className="block sm:w-56">
-          <span className={labelClass}>Tenant</span>
-          <select
-            className={fieldClass}
-            value={tenantFilter}
-            onChange={(e) => setTenantFilter(e.target.value)}
-          >
-            <option value="">All tenants</option>
-            {tenants.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {isSuperAdmin ? (
+          <label className="block sm:w-56">
+            <span className={labelClass}>Tenant</span>
+            <select
+              className={fieldClass}
+              value={tenantFilter}
+              onChange={(e) => setTenantFilter(e.target.value)}
+            >
+              <option value="">All tenants</option>
+              {tenants.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label className="block sm:w-44">
           <span className={labelClass}>Status</span>
           <select
@@ -555,25 +556,27 @@ const PlatformBookingsPage = () => {
           ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block sm:col-span-2">
-              <span className={labelClass}>
-                Tenant <span className="text-rose-600">*</span>
-              </span>
-              <select
-                className={fieldClass}
-                value={form.tenant}
-                onChange={(e) => setField('tenant', e.target.value)}
-                disabled={saving}
-                required
-              >
-                <option value="">Select tenant</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {isSuperAdmin ? (
+              <label className="block sm:col-span-2">
+                <span className={labelClass}>
+                  Tenant <span className="text-rose-600">*</span>
+                </span>
+                <select
+                  className={fieldClass}
+                  value={form.tenant}
+                  onChange={(e) => setField('tenant', e.target.value)}
+                  disabled={saving}
+                  required
+                >
+                  <option value="">Select tenant</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
 
             <label className="block sm:col-span-2">
               <span className={labelClass}>

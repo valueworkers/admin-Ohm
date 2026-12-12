@@ -9,7 +9,6 @@ import {
 } from 'react-icons/fi'
 import InvoiceDocumentPreview from '../components/InvoiceDocumentPreview'
 import StatusBanner from '../components/ui/StatusBanner'
-import TenantOpsPlaceholder from '../components/TenantOpsPlaceholder'
 import {
   fetchGstCaptcha,
   gstinLookupConfigured,
@@ -48,7 +47,8 @@ import {
   SELLER_STATE_CODE,
   stateFromGstin,
 } from '../features/quotes/states'
-import { isValidEmail, loadSettingsForMode } from '../features/settings/store'
+import { isValidEmail } from '../features/settings/store'
+import { readDocumentSeller } from '../features/billing/documentSeller'
 import { useAccess } from '../hooks/useAccess'
 import { apiErrorMessage } from '../utils/errors'
 import {
@@ -64,63 +64,6 @@ import {
   lineMetricValueClass,
 } from '../utils/ui'
 
-const PLATFORM = {
-  name: 'O-HM Senior Care',
-  email: 'support@o-hm.com',
-  address: 'India',
-  phone: '',
-}
-
-const joinAddress = (...parts) =>
-  parts
-    .map((p) => String(p || '').trim())
-    .filter(Boolean)
-    .join(', ')
-
-const readPlatformSeller = () => {
-  try {
-    const settings = loadSettingsForMode('account', {})
-    const org = settings?.organization || {}
-    const billing = settings?.billing || {}
-    const manualPay = settings?.payments?.manual || {}
-    const sellerAddress =
-      joinAddress(
-        billing.address,
-        org.address_line1,
-        org.address_line2,
-        org.locality,
-        org.city,
-        org.country,
-      ) || PLATFORM.address
-    return {
-      sellerName: PLATFORM.name,
-      sellerEmail: PLATFORM.email,
-      sellerAddress,
-      sellerPhone: String(manualPay.phone || billing.phone || PLATFORM.phone || '').trim(),
-      sellerGstin: billing.gstin || '',
-      sellerUdyam: billing.udyam || org.udyam || '',
-      sellerDuns: billing.duns || org.duns || '',
-      logoUrl: String(org.logoUrl || '').trim(),
-      contactName: PLATFORM.name,
-      contactEmail: PLATFORM.email,
-      contactPhone: String(manualPay.phone || billing.phone || PLATFORM.phone || '').trim(),
-    }
-  } catch {
-    return {
-      sellerName: PLATFORM.name,
-      sellerEmail: PLATFORM.email,
-      sellerAddress: PLATFORM.address,
-      sellerPhone: '',
-      sellerGstin: '',
-      sellerUdyam: '',
-      sellerDuns: '',
-      logoUrl: '',
-      contactName: PLATFORM.name,
-      contactEmail: PLATFORM.email,
-      contactPhone: '',
-    }
-  }
-}
 
 const todayInput = () => new Date().toISOString().slice(0, 10)
 
@@ -200,6 +143,16 @@ const applyInvoiceToForm = (row, sellerDefaults) => {
     sellerAddress: row.sellerAddress || sellerDefaults.sellerAddress,
     sellerPhone: row.sellerPhone || sellerDefaults.sellerPhone,
     sellerGstin: row.sellerGstin || sellerDefaults.sellerGstin,
+    sellerUdyam: row.sellerUdyam || sellerDefaults.sellerUdyam || '',
+    sellerDuns: row.sellerDuns || sellerDefaults.sellerDuns || '',
+    showMsmeBadge:
+      row.showMsmeBadge != null
+        ? Boolean(row.showMsmeBadge)
+        : Boolean(sellerDefaults.showMsmeBadge),
+    showDunsBadge:
+      row.showDunsBadge != null
+        ? Boolean(row.showDunsBadge)
+        : Boolean(sellerDefaults.showDunsBadge),
     logoUrl: row.logoUrl || sellerDefaults.logoUrl || '',
     contactName: row.contactName || sellerDefaults.contactName,
     contactPhone: row.contactPhone || sellerDefaults.contactPhone,
@@ -218,8 +171,18 @@ const InvoiceCreatePage = () => {
   const navigate = useNavigate()
   const { invoiceId } = useParams()
   const isEdit = Boolean(invoiceId)
-  const { canWrite, isSuperAdmin } = useAccess()
-  const seller = useMemo(() => readPlatformSeller(), [])
+  const { canWrite, isSuperAdmin, tenantId: sessionTenantId, tenant } = useAccess()
+  const seller = useMemo(
+    () =>
+      readDocumentSeller({
+        isSuperAdmin,
+        tenantId: sessionTenantId,
+        tenant,
+      }),
+    // sessionTenantId only — `tenant` object identity was resetting fields while typing
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isSuperAdmin, sessionTenantId],
+  )
   const [tenants, setTenants] = useState([])
 
   const [existing, setExisting] = useState(null)
@@ -228,7 +191,9 @@ const InvoiceCreatePage = () => {
   const [reloadKey, setReloadKey] = useState(0)
   const [status, setStatus] = useState({ type: '', message: '' })
   const [saving, setSaving] = useState(false)
-  const [tenantId, setTenantId] = useState('')
+  const [tenantId, setTenantId] = useState(() =>
+    !isSuperAdmin && sessionTenantId ? String(sessionTenantId) : '',
+  )
   const [company, setCompany] = useState('')
   const [legalName, setLegalName] = useState('')
   const [attention, setAttention] = useState('')
@@ -250,6 +215,10 @@ const InvoiceCreatePage = () => {
   const [sellerAddress, setSellerAddress] = useState(() => seller.sellerAddress)
   const [sellerPhone, setSellerPhone] = useState(() => seller.sellerPhone)
   const [sellerGstin, setSellerGstin] = useState(() => seller.sellerGstin)
+  const [sellerUdyam, setSellerUdyam] = useState(() => seller.sellerUdyam || '')
+  const [sellerDuns, setSellerDuns] = useState(() => seller.sellerDuns || '')
+  const [showMsmeBadge, setShowMsmeBadge] = useState(() => Boolean(seller.showMsmeBadge))
+  const [showDunsBadge, setShowDunsBadge] = useState(() => Boolean(seller.showDunsBadge))
   const [logoUrl, setLogoUrl] = useState(() => seller.logoUrl || '')
   const [contactName, setContactName] = useState(() => seller.contactName)
   const [contactPhone, setContactPhone] = useState(() => seller.contactPhone)
@@ -285,7 +254,7 @@ const InvoiceCreatePage = () => {
   const portalCaptcha = gstinUsesCaptcha()
 
   useEffect(() => {
-    if (!isSuperAdmin || !isEdit) {
+    if (!isEdit) {
       setLoadingInvoice(false)
       setExisting(null)
       setLoadError('')
@@ -323,6 +292,10 @@ const InvoiceCreatePage = () => {
           setSellerAddress(form.sellerAddress)
           setSellerPhone(form.sellerPhone)
           setSellerGstin(form.sellerGstin)
+          setSellerUdyam(form.sellerUdyam || '')
+          setSellerDuns(form.sellerDuns || '')
+          setShowMsmeBadge(Boolean(form.showMsmeBadge))
+          setShowDunsBadge(Boolean(form.showDunsBadge))
           setLogoUrl(form.logoUrl)
           setContactName(form.contactName)
           setContactPhone(form.contactPhone)
@@ -346,7 +319,37 @@ const InvoiceCreatePage = () => {
     return () => {
       cancelled = true
     }
-  }, [invoiceId, isEdit, isSuperAdmin, reloadKey, seller])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoiceId, isEdit, reloadKey])
+
+  useEffect(() => {
+    if (isSuperAdmin || isEdit || !sessionTenantId) return
+    if (!tenantId) setTenantId(String(sessionTenantId))
+  }, [isSuperAdmin, isEdit, sessionTenantId, tenantId])
+
+  // Seed letterhead once when opening a new invoice / when tenant context changes —
+  // not on every render (was wiping typing).
+  useEffect(() => {
+    if (isEdit) return
+    const s = readDocumentSeller({
+      isSuperAdmin,
+      tenantId: sessionTenantId,
+      tenant,
+    })
+    setSellerName(s.sellerName)
+    setSellerAddress(s.sellerAddress)
+    setSellerPhone(s.sellerPhone)
+    setSellerGstin(s.sellerGstin)
+    setSellerUdyam(s.sellerUdyam || '')
+    setSellerDuns(s.sellerDuns || '')
+    setShowMsmeBadge(Boolean(s.showMsmeBadge))
+    setShowDunsBadge(Boolean(s.showDunsBadge))
+    setLogoUrl(s.logoUrl || '')
+    setContactName(s.contactName)
+    setContactPhone(s.contactPhone)
+    setContactEmail(s.contactEmail)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEdit, isSuperAdmin, sessionTenantId])
 
   const dueDate = addDays(date, Math.max(0, Number(dueDays) || 0))
 
@@ -514,9 +517,18 @@ const InvoiceCreatePage = () => {
   const igstTotal = linesComputed.reduce((s, ln) => s + ln.igst, 0)
   const gstAmount = cgstTotal + sgstTotal + igstTotal
   const total = subtotal + gstAmount
+  const effectiveTenantId =
+    String(tenantId || (!isSuperAdmin ? sessionTenantId : '') || '').trim()
+
   const blockers = useMemo(() => {
     const list = []
-    if (!String(tenantId).trim()) list.push('Select a tenant.')
+    if (!effectiveTenantId) {
+      list.push(
+        isSuperAdmin
+          ? 'Select a tenant.'
+          : 'No tenant selected. Pick a tenant in the header.',
+      )
+    }
     if (!String(company).trim()) list.push('Add the customer name.')
     if (!String(gstin).trim() && !stateCode) {
       list.push(
@@ -534,10 +546,10 @@ const InvoiceCreatePage = () => {
       list.push("Buyer's email looks invalid.")
     }
     return list
-  }, [tenantId, company, gstin, stateCode, lines, buyerEmail])
+  }, [effectiveTenantId, isSuperAdmin, company, gstin, stateCode, lines, buyerEmail])
 
   const invoiceForm = {
-    tenantId,
+    tenantId: effectiveTenantId,
     company,
     attention,
     address,
@@ -568,13 +580,6 @@ const InvoiceCreatePage = () => {
       setStatus({ type: 'error', message: 'You do not have permission to save invoices.' })
       return
     }
-    if (!isSuperAdmin) {
-      setStatus({
-        type: 'error',
-        message: 'Only O-HM platform admins can manage invoices.',
-      })
-      return
-    }
     if (blockers.length) {
       setStatus({ type: 'error', message: blockers[0] })
       return
@@ -600,7 +605,7 @@ const InvoiceCreatePage = () => {
           : `Invoice ${row.number || row.id} saved as draft.`,
       })
       window.setTimeout(
-        () => navigate(row.id ? `/ops/invoices/${row.id}` : '/ops/invoices'),
+        () => navigate(row.id ? `/ops/platform-invoices/${row.id}` : '/ops/platform-invoices'),
         500,
       )
     } catch (err) {
@@ -616,15 +621,6 @@ const InvoiceCreatePage = () => {
     }
   }
 
-  if (!isSuperAdmin) {
-    return (
-      <TenantOpsPlaceholder
-        title="Invoices"
-        description="Your organization’s invoices will appear here when tenant billing is enabled."
-      />
-    )
-  }
-
   if (isEdit && loadingInvoice) {
     return <LoadingState label="Loading invoice…" />
   }
@@ -637,7 +633,7 @@ const InvoiceCreatePage = () => {
           onRetry={() => setReloadKey((k) => k + 1)}
         />
         <div className="text-center">
-          <Link to="/ops/invoices" className={btnSecondary}>
+          <Link to="/ops/platform-invoices" className={btnSecondary}>
             Back to invoices
           </Link>
         </div>
@@ -650,7 +646,7 @@ const InvoiceCreatePage = () => {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wide text-brand-700">
-            <Link to="/ops/invoices" className="hover:underline">
+            <Link to="/ops/platform-invoices" className="hover:underline">
               Invoices
             </Link>
             <span className="text-stone-300"> / </span>
@@ -665,7 +661,7 @@ const InvoiceCreatePage = () => {
           </p>
         </div>
         <Link
-          to={isEdit ? `/ops/invoices/${existing.id}` : '/ops/invoices'}
+          to={isEdit ? `/ops/platform-invoices/${existing.id}` : '/ops/platform-invoices'}
           className={btnSecondary}
         >
           Back
@@ -678,25 +674,27 @@ const InvoiceCreatePage = () => {
         <div className="space-y-5">
           <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm md:p-5">
             <h2 className={sectionLabel}>Billed to</h2>
-            <label className="block">
-              <span className={labelClass}>
-                Tenant <span className="text-rose-600">*</span>
-              </span>
-              <select
-                className={fieldClass}
-                value={tenantId}
-                onChange={(e) => applyTenant(e.target.value)}
-                required
-              >
-                <option value="">Select tenant</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                    {t.city ? ` · ${t.city}` : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {isSuperAdmin ? (
+              <label className="block">
+                <span className={labelClass}>
+                  Tenant <span className="text-rose-600">*</span>
+                </span>
+                <select
+                  className={fieldClass}
+                  value={tenantId}
+                  onChange={(e) => applyTenant(e.target.value)}
+                  required
+                >
+                  <option value="">Select tenant</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                      {t.city ? ` · ${t.city}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <label className="block">
               <span className={labelClass}>Customer</span>
               <input
@@ -1375,6 +1373,46 @@ const InvoiceCreatePage = () => {
                   maxLength={15}
                 />
               </label>
+              <label className="block">
+                <span className={labelClass}>Udyam (MSME)</span>
+                <input
+                  className={fieldClass}
+                  value={sellerUdyam}
+                  onChange={(e) => setSellerUdyam(e.target.value.toUpperCase())}
+                  placeholder="UDYAM-KR-…"
+                />
+              </label>
+              <label className="block">
+                <span className={labelClass}>D-U-N-S</span>
+                <input
+                  className={fieldClass}
+                  value={sellerDuns}
+                  onChange={(e) =>
+                    setSellerDuns(e.target.value.replace(/[^\d]/g, ''))
+                  }
+                  placeholder="581379712"
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-4 border-t border-stone-100 pt-3">
+              <label className="inline-flex items-center gap-2 text-sm text-stone-700">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500/30"
+                  checked={showMsmeBadge}
+                  onChange={(e) => setShowMsmeBadge(e.target.checked)}
+                />
+                Show MSME logo
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm text-stone-700">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-stone-300 text-brand-600 focus:ring-brand-500/30"
+                  checked={showDunsBadge}
+                  onChange={(e) => setShowDunsBadge(e.target.checked)}
+                />
+                Show D-U-N-S logo
+              </label>
             </div>
           </section>
 
@@ -1532,10 +1570,13 @@ const InvoiceCreatePage = () => {
             sellerAddress={sellerAddress}
             sellerPhone={sellerPhone}
             sellerGstin={sellerGstin}
-            sellerUdyam={seller.sellerUdyam || ''}
-            sellerDuns={seller.sellerDuns || ''}
+            sellerUdyam={sellerUdyam}
+            sellerDuns={sellerDuns}
+            showMsmeBadge={showMsmeBadge}
+            showDunsBadge={showDunsBadge}
             logoUrl={logoUrl}
             sellerEmail={contactEmail}
+            isSuperAdmin={isSuperAdmin}
             contactName={contactName}
             contactPhone={contactPhone}
             showSecondaryContact={showSecondaryContact}

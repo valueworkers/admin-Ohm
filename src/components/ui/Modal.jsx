@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { FiX } from 'react-icons/fi'
 
-const Modal = ({ open, title, onClose, children, footer, wide = false, xl = false }) => {
+const Modal = ({ open, title, onClose, children, footer, wide = false, xl = false, full = false }) => {
   useEffect(() => {
     if (!open) return undefined
     const onKey = (e) => {
@@ -22,7 +22,13 @@ const Modal = ({ open, title, onClose, children, footer, wide = false, xl = fals
 
   if (!open || typeof document === 'undefined') return null
 
-  const widthClass = xl ? 'sm:max-w-4xl' : wide ? 'sm:max-w-3xl' : 'sm:max-w-lg'
+  const widthClass = full
+    ? 'sm:max-w-7xl'
+    : xl
+      ? 'sm:max-w-4xl'
+      : wide
+        ? 'sm:max-w-3xl'
+        : 'sm:max-w-lg'
 
   return createPortal(
     <div className="fixed inset-0 z-[100]" role="dialog" aria-modal="true">

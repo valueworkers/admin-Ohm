@@ -270,6 +270,41 @@ export const fetchPatientsDropdown = async (tenantSlug, params = {}) => {
   return asList(data).map(normalizePatient)
 }
 
+/** Full patient list for selects — dropdown first, else paginate list API. */
+export const fetchAllPatients = async (tenantSlug, { activeOnly = false } = {}) => {
+  try {
+    const dropdown = await fetchPatientsDropdown(tenantSlug)
+    if (dropdown.length) {
+      if (!activeOnly) return dropdown
+      return dropdown.filter((p) => p.is_active !== false && p.is_deleted !== true)
+    }
+  } catch {
+    // fall through to paginated list
+  }
+
+  const all = []
+  let page = 1
+  for (let guard = 0; guard < 50; guard += 1) {
+    const res = await fetchPatients(tenantSlug, {
+      page,
+      pageSize: 200,
+      isActive: activeOnly ? true : undefined,
+      isDeleted: false,
+    })
+    const batch = res.results || []
+    all.push(...batch)
+    if (!res.next || !batch.length) break
+    if (Number(res.count) > 0 && all.length >= Number(res.count)) break
+    page += 1
+  }
+  // Dedupe by id
+  const byId = new Map()
+  for (const p of all) {
+    if (p?.id) byId.set(String(p.id), p)
+  }
+  return [...byId.values()]
+}
+
 /** GET /api/billing/patients/:id/ */
 export const fetchPatient = async (tenantSlug, patientId) => {
   const id = requireId(patientId, 'Patient')

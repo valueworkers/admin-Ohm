@@ -164,10 +164,33 @@ export const normalizeAnalyticsInvoice = (row = {}, group = {}) => {
     paid,
     due,
     status,
-    booking: booking?.order_id || row.booking_order || row.order_id || '—',
-    venue: booking?.venue || row.venue_name || row.venue || '—',
-    service: booking?.service || row.service_name || row.service || '—',
-    pkg: booking?.package || row.package_name || row.package || '—',
+    booking:
+      row.booking_order_id ||
+      booking?.order_id ||
+      booking?.booking_order_id ||
+      row.booking_order ||
+      row.order_id ||
+      '—',
+    venue:
+      row.booking_locality ||
+      row.booking_venue ||
+      booking?.locality ||
+      booking?.venue ||
+      row.venue_name ||
+      row.venue ||
+      '—',
+    service:
+      row.booking_service ||
+      booking?.service ||
+      row.service_name ||
+      row.service ||
+      '—',
+    pkg:
+      row.booking_package ||
+      booking?.package ||
+      row.package_name ||
+      row.package ||
+      '—',
     raw: row,
   }
 }

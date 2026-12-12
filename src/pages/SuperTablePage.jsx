@@ -858,6 +858,29 @@ const SuperTablePage = () => {
       </div>
 
       <div className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-sm">
+        <div className="flex items-center gap-1 border-b border-stone-200 bg-stone-50 px-2 py-1.5 overflow-x-auto">
+          {sheets.map((s) => {
+            const isOn = s.id === activeId
+            return (
+              <button
+                key={s.id}
+                type="button"
+                className={`shrink-0 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  isOn
+                    ? 'border-brand-300 bg-white text-stone-900 shadow-sm'
+                    : 'border-transparent text-stone-600 hover:bg-white/80'
+                }`}
+                onClick={() => {
+                  setActiveId(s.id)
+                  setActive({ r: 0, c: 0 })
+                }}
+              >
+                {s.name}
+              </button>
+            )
+          })}
+        </div>
+
         {loading ? (
           <div className="flex items-center gap-2 px-4 py-10 text-sm text-stone-500">
             <FiLoader className="h-4 w-4 animate-spin" />
@@ -885,7 +908,7 @@ const SuperTablePage = () => {
                   </th>
                   {headers.map((h, i) => (
                     <th
-                      key={def.columns[i]?.key || i}
+                      key={columns[i]?.key || i}
                       className="relative border-b border-r border-stone-200 bg-stone-100 p-0 text-left text-[11px] font-semibold text-stone-600"
                       style={{ width: colWidths[i] || DEF_COL_W }}
                     >
@@ -960,29 +983,6 @@ const SuperTablePage = () => {
             </table>
           </div>
         )}
-
-        <div className="flex items-center gap-1 border-t border-stone-200 bg-stone-50 px-2 py-1.5 overflow-x-auto">
-          {sheets.map((s) => {
-            const isOn = s.id === activeId
-            return (
-              <button
-                key={s.id}
-                type="button"
-                className={`shrink-0 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  isOn
-                    ? 'border-brand-300 bg-white text-stone-900 shadow-sm'
-                    : 'border-transparent text-stone-600 hover:bg-white/80'
-                }`}
-                onClick={() => {
-                  setActiveId(s.id)
-                  setActive({ r: 0, c: 0 })
-                }}
-              >
-                {s.name}
-              </button>
-            )
-          })}
-        </div>
       </div>
     </div>
   )

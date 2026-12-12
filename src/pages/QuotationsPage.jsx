@@ -11,7 +11,6 @@ import {
 import DraggableTh from '../components/ui/DraggableTh'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
-import TenantOpsPlaceholder from '../components/TenantOpsPlaceholder'
 import { EmptyState, ErrorState, LoadingState, Panel } from '../components/ui/PageState'
 import { fetchPlatformQuoteStats, fetchPlatformQuotes } from '../api/quotes'
 import { useAccess } from '../hooks/useAccess'
@@ -331,7 +330,7 @@ const downloadQuotesExcel = (rows) => {
 
 const QuotationsPage = () => {
   const navigate = useNavigate()
-  const { isSuperAdmin, canWrite } = useAccess()
+  const { canWrite } = useAccess()
   const [quotes, setQuotes] = useState([])
   const [totalCount, setTotalCount] = useState(0)
   const [hasNext, setHasNext] = useState(false)
@@ -415,7 +414,6 @@ const QuotationsPage = () => {
   }, [filterParams])
 
   useEffect(() => {
-    if (!isSuperAdmin) return undefined
     let cancelled = false
     ;(async () => {
       setLoading(true)
@@ -441,10 +439,9 @@ const QuotationsPage = () => {
     return () => {
       cancelled = true
     }
-  }, [isSuperAdmin, filterParams, page, reloadKey])
+  }, [filterParams, page, reloadKey])
 
   useEffect(() => {
-    if (!isSuperAdmin) return undefined
     let cancelled = false
     ;(async () => {
       setStatsLoading(true)
@@ -467,7 +464,7 @@ const QuotationsPage = () => {
     return () => {
       cancelled = true
     }
-  }, [isSuperAdmin, bounds.from, bounds.to])
+  }, [bounds.from, bounds.to])
 
   const toggleSort = (key) => {
     if (!ORDERING_FIELDS[key]) return
@@ -507,19 +504,10 @@ const QuotationsPage = () => {
   const decided = stats.accepted + stats.rejected + stats.expired
   const winPct = winRatePercent(stats.winRate)
 
-  if (!isSuperAdmin) {
-    return (
-      <TenantOpsPlaceholder
-        title="Quotes"
-        description="Your organization’s quotes will appear here when tenant quoting is enabled."
-      />
-    )
-  }
-
   return (
     <div className="sc-page-enter space-y-4">
       <PageHeader
-        eyebrow="Platform · Sales"
+        eyebrow="Operations"
         title="Quotes"
         description={
           loading

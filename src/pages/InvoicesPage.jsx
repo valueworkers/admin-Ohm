@@ -4,7 +4,6 @@ import { FiDownload, FiPlus } from 'react-icons/fi'
 import { fetchInvoices } from '../api/invoices'
 import DraggableTh from '../components/ui/DraggableTh'
 import PageHeader from '../components/ui/PageHeader'
-import TenantOpsPlaceholder from '../components/TenantOpsPlaceholder'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
 import { useAccess } from '../hooks/useAccess'
 import { useColumnOrder } from '../hooks/useColumnOrder'
@@ -170,11 +169,6 @@ const InvoicesPage = () => {
   const [error, setError] = useState('')
 
   const load = useCallback(async () => {
-    if (!isSuperAdmin) {
-      setLoading(false)
-      return
-    }
-
     setLoading(true)
     setError('')
     try {
@@ -185,7 +179,7 @@ const InvoicesPage = () => {
     } finally {
       setLoading(false)
     }
-  }, [isSuperAdmin])
+  }, [])
 
   useEffect(() => {
     load()
@@ -194,21 +188,16 @@ const InvoicesPage = () => {
   const owedCount = invoices.filter((i) => Number(i.owed) > 0).length
   const asOf = fmtDate(new Date())
 
-  if (!isSuperAdmin) {
-    return (
-      <TenantOpsPlaceholder
-        title="Invoices"
-        description="Your organization’s invoices will appear here when tenant billing is enabled."
-      />
-    )
-  }
-
   return (
     <div className="sc-page-enter space-y-5">
       <PageHeader
-        eyebrow="Platform · Billing"
+        eyebrow="Operations"
         title="Invoices"
-        description={`Platform invoices across tenants, as of ${asOf}. Raise invoices directly to a customer or tenant org.`}
+        description={
+          isSuperAdmin
+            ? `Platform invoices across tenants, as of ${asOf}.`
+            : `Platform invoices for your organization, as of ${asOf}.`
+        }
         actions={
           <div className="flex flex-wrap gap-2">
             <button
@@ -258,7 +247,7 @@ const InvoicesPage = () => {
               Export to Excel
             </button>
             {canWrite !== false ? (
-              <Link to="/ops/invoices/new" className={btnPrimary}>
+              <Link to="/ops/platform-invoices/new" className={btnPrimary}>
                 <FiPlus className="h-4 w-4" aria-hidden />
                 Create invoice
               </Link>
@@ -314,7 +303,7 @@ const InvoicesPage = () => {
                         actionLabel={canWrite !== false ? 'Create invoice' : undefined}
                         onAction={
                           canWrite !== false
-                            ? () => navigate('/ops/invoices/new')
+                            ? () => navigate('/ops/platform-invoices/new')
                             : undefined
                         }
                       />
@@ -325,11 +314,11 @@ const InvoicesPage = () => {
                     <tr
                       key={inv.id}
                       className="cursor-pointer hover:bg-slate-50 focus-within:bg-slate-50"
-                      onClick={() => navigate(`/ops/invoices/${inv.id}`)}
+                      onClick={() => navigate(`/ops/platform-invoices/${inv.id}`)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
-                          navigate(`/ops/invoices/${inv.id}`)
+                          navigate(`/ops/platform-invoices/${inv.id}`)
                         }
                       }}
                       tabIndex={0}

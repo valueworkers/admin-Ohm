@@ -11,7 +11,6 @@ import { fetchTenants } from '../api/tenants'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import Modal from '../components/ui/Modal'
 import StatusBanner from '../components/ui/StatusBanner'
-import TenantOpsPlaceholder from '../components/TenantOpsPlaceholder'
 import { ErrorState, LoadingState } from '../components/ui/PageState'
 import { useAccess } from '../hooks/useAccess'
 import {
@@ -77,7 +76,7 @@ const Row = ({ label, children }) => (
 const PaymentDetailPage = () => {
   const { paymentId } = useParams()
   const navigate = useNavigate()
-  const { isSuperAdmin, canWrite } = useAccess()
+  const { isSuperAdmin, canWrite, tenantId: sessionTenantId } = useAccess()
   const [payment, setPayment] = useState(null)
   const [tenants, setTenants] = useState([])
   const [invoices, setInvoices] = useState([])
@@ -92,10 +91,6 @@ const PaymentDetailPage = () => {
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const load = useCallback(async () => {
-    if (!isSuperAdmin) {
-      setLoading(false)
-      return
-    }
     setLoading(true)
     setLoadError('')
     try {
@@ -106,17 +101,18 @@ const PaymentDetailPage = () => {
     } finally {
       setLoading(false)
     }
-  }, [isSuperAdmin, paymentId, reloadKey])
+  }, [paymentId, reloadKey])
 
   const loadLookups = useCallback(async () => {
-    if (!isSuperAdmin) return
     try {
-      const [tenantRows, invoiceRows] = await Promise.all([
-        fetchTenants().catch(() => []),
-        fetchInvoices({ page: 1, pageSize: 100 }).catch(() => []),
-      ])
-      setTenants(Array.isArray(tenantRows) ? tenantRows : [])
+      const invoiceRows = await fetchInvoices({ page: 1, pageSize: 100 }).catch(() => [])
       setInvoices(Array.isArray(invoiceRows) ? invoiceRows : [])
+      if (isSuperAdmin) {
+        const tenantRows = await fetchTenants().catch(() => [])
+        setTenants(Array.isArray(tenantRows) ? tenantRows : [])
+      } else {
+        setTenants([])
+      }
     } catch {
       setTenants([])
       setInvoices([])
@@ -137,19 +133,25 @@ const PaymentDetailPage = () => {
     return () => window.clearTimeout(t)
   }, [banner])
 
+  const effectiveEditTenantId =
+    editForm.tenantId || (!isSuperAdmin ? sessionTenantId : '') || ''
+
   const invoicesForTenant = useMemo(() => {
-    if (!editForm.tenantId) return invoices
+    if (!effectiveEditTenantId) return invoices
     return invoices.filter(
-      (inv) => !inv.tenantId || String(inv.tenantId) === String(editForm.tenantId),
+      (inv) =>
+        !inv.tenantId || String(inv.tenantId) === String(effectiveEditTenantId),
     )
-  }, [invoices, editForm.tenantId])
+  }, [invoices, effectiveEditTenantId])
 
   const setEditField = (key, value) => setEditForm((f) => ({ ...f, [key]: value }))
 
   const openEdit = () => {
     if (!payment) return
     setEditForm({
-      tenantId: payment.tenantId || '',
+      tenantId:
+        payment.tenantId ||
+        (!isSuperAdmin && sessionTenantId ? String(sessionTenantId) : ''),
       invoiceId: payment.invoiceId || '',
       amount: payment.amount != null ? String(payment.amount) : '',
       currency: payment.currency || 'INR',
@@ -162,8 +164,15 @@ const PaymentDetailPage = () => {
     setEditOpen(true)
   }
 
+  const resolveEditTenantId = () =>
+    editForm.tenantId || (!isSuperAdmin ? sessionTenantId : '') || ''
+
   const validateEdit = () => {
-    if (!editForm.tenantId) return 'Select a tenant.'
+    if (!resolveEditTenantId()) {
+      return isSuperAdmin
+        ? 'Select a tenant.'
+        : 'No tenant selected. Pick a tenant in the header.'
+    }
     if (!editForm.invoiceId) return 'Select an invoice.'
     const amount = Number(editForm.amount)
     if (!editForm.amount || Number.isNaN(amount) || amount <= 0) return 'Enter a valid amount.'
@@ -185,7 +194,7 @@ const PaymentDetailPage = () => {
     setEditError('')
     try {
       const updated = await updatePlatformPayment(payment.id || paymentId, {
-        tenantId: editForm.tenantId,
+        tenantId: resolveEditTenantId(),
         invoiceId: editForm.invoiceId,
         amount: editForm.amount,
         currency: editForm.currency,
@@ -210,7 +219,7 @@ const PaymentDetailPage = () => {
     try {
       await deletePlatformPayment(payment.id)
       setConfirmDelete(false)
-      navigate('/ops/payments')
+      navigate('/ops/platform-payments')
     } catch (err) {
       setBanner({
         type: 'error',
@@ -218,15 +227,6 @@ const PaymentDetailPage = () => {
       })
       setSaving(false)
     }
-  }
-
-  if (!isSuperAdmin) {
-    return (
-      <TenantOpsPlaceholder
-        title="Collections"
-        description="Your organization’s payment history will appear here when tenant payments are enabled."
-      />
-    )
   }
 
   if (loading) {
@@ -238,7 +238,7 @@ const PaymentDetailPage = () => {
       <div className="sc-page-enter space-y-4">
         <ErrorState message={loadError} onRetry={() => setReloadKey((k) => k + 1)} />
         <div className="text-center">
-          <Link to="/ops/payments" className={btnSecondary}>
+          <Link to="/ops/platform-payments" className={btnSecondary}>
             Back to payments
           </Link>
         </div>
@@ -254,7 +254,7 @@ const PaymentDetailPage = () => {
           <p className="mt-1 text-sm text-rose-700">
             It may have been removed, or the link is wrong.
           </p>
-          <Link to="/ops/payments" className={`${btnPrimary} mt-4 inline-flex`}>
+          <Link to="/ops/platform-payments" className={`${btnPrimary} mt-4 inline-flex`}>
             Back to payments
           </Link>
         </div>
@@ -271,7 +271,7 @@ const PaymentDetailPage = () => {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wide text-brand-700">
-            <Link to="/ops/payments" className="hover:underline">
+            <Link to="/ops/platform-payments" className="hover:underline">
               Payments
             </Link>
             <span className="text-stone-300"> / </span>
@@ -313,7 +313,7 @@ const PaymentDetailPage = () => {
               </button>
             </>
           ) : null}
-          <Link to="/ops/payments" className={btnSecondary}>
+          <Link to="/ops/platform-payments" className={btnSecondary}>
             Back
           </Link>
         </div>
@@ -405,40 +405,42 @@ const PaymentDetailPage = () => {
           ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block sm:col-span-2">
-              <span className={labelClass}>
-                Tenant <span className="text-rose-600">*</span>
-              </span>
-              <select
-                className={fieldClass}
-                value={editForm.tenantId}
-                onChange={(e) => {
-                  const tenantId = e.target.value
-                  setEditForm((f) => ({
-                    ...f,
-                    tenantId,
-                    invoiceId:
-                      f.invoiceId &&
-                      invoices.some(
-                        (inv) =>
-                          String(inv.id) === String(f.invoiceId) &&
-                          (!inv.tenantId || String(inv.tenantId) === String(tenantId)),
-                      )
-                        ? f.invoiceId
-                        : '',
-                  }))
-                }}
-                disabled={saving}
-                required
-              >
-                <option value="">Select tenant</option>
-                {tenants.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {isSuperAdmin ? (
+              <label className="block sm:col-span-2">
+                <span className={labelClass}>
+                  Tenant <span className="text-rose-600">*</span>
+                </span>
+                <select
+                  className={fieldClass}
+                  value={editForm.tenantId}
+                  onChange={(e) => {
+                    const tenantId = e.target.value
+                    setEditForm((f) => ({
+                      ...f,
+                      tenantId,
+                      invoiceId:
+                        f.invoiceId &&
+                        invoices.some(
+                          (inv) =>
+                            String(inv.id) === String(f.invoiceId) &&
+                            (!inv.tenantId || String(inv.tenantId) === String(tenantId)),
+                        )
+                          ? f.invoiceId
+                          : '',
+                    }))
+                  }}
+                  disabled={saving}
+                  required
+                >
+                  <option value="">Select tenant</option>
+                  {tenants.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
 
             <label className="block sm:col-span-2">
               <span className={labelClass}>
