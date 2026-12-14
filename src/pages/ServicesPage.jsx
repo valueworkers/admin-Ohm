@@ -73,7 +73,6 @@ const EMPTY = {
   website: '',
   venue_ids: [],
   tags: '',
-  duration_mins: '45',
   starting_price_from: '',
   response_time: '',
   advance_booking: '',
@@ -311,7 +310,6 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
       website: row.website || '',
       venue_ids: Array.isArray(row.venue_ids) ? row.venue_ids.map(String) : [],
       tags: Array.isArray(row.tags) ? row.tags.join(', ') : '',
-      duration_mins: String(row.duration_mins ?? 45),
       starting_price_from: row.starting_price_from || '',
       response_time: row.response_time || '',
       advance_booking: row.advance_booking || '',
@@ -384,7 +382,6 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
         ...row,
         venue_ids: row.venue_ids,
         tags: Array.isArray(row.tags) ? row.tags.join(', ') : row.tags,
-        duration_mins: row.duration_mins,
         is_active: next,
         active: next,
       })
@@ -806,19 +803,6 @@ const ServicesPage = ({ tenantId: tenantIdProp, canWrite: canWriteProp, eyebrow 
                 placeholder="care@example.com"
                 value={form.email}
                 onChange={(e) => set('email', e.target.value)}
-              />
-            </div>
-            <div>
-              <label className={labelClass} htmlFor="svc-duration">
-                Duration (mins)
-              </label>
-              <input
-                id="svc-duration"
-                type="number"
-                min="1"
-                className={fieldClass}
-                value={form.duration_mins}
-                onChange={(e) => set('duration_mins', e.target.value)}
               />
             </div>
             <div>
