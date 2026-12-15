@@ -339,28 +339,76 @@ export const finalizeSalaryReport = async (tenantSlug, reportId) => {
 
 export const normalizeSalaryTransaction = (row = {}) => {
   const amount = num(row.amount_paid ?? row.amount ?? row.paid_amount)
+  const split =
+    row.split && typeof row.split === 'object' && !Array.isArray(row.split) ? row.split : {}
+  const startDate = String(row.start_date || row.payment_period_start || '')
+  const endDate = String(row.end_date || row.payment_period_end || '')
+  const monthKey =
+    (startDate.match(/^(\d{4}-\d{2})/) || [])[1] ||
+    (endDate.match(/^(\d{4}-\d{2})/) || [])[1] ||
+    ''
   return {
     id: String(row.id ?? ''),
+    transactionId: String(row.transaction_id || ''),
+    employeeName: String(row.employee_name || row.name || ''),
+    employeeId: String(row.employee_id || ''),
+    phoneNumber: String(row.phone_number || row.mobile || ''),
     userId: String(row.user ?? row.user_id ?? ''),
     salaryReportId: String(row.salary_report_id ?? row.salary_report ?? ''),
+    startDate,
+    endDate,
+    monthKey,
     amountPaid: amount,
     paymentMethod: String(row.payment_method || ''),
     paymentReference: String(row.payment_reference || row.reference || ''),
-    note: String(row.note || row.remarks || ''),
     paidAt: String(row.paid_at || row.payment_date || row.created_at || ''),
+    processedAt: String(row.processed_at || ''),
+    basic: num(split.basic ?? row.basic),
+    pf: num(split.pf ?? row.pf_amount ?? row.pf),
+    esi: num(split.esi ?? row.esi_amount ?? row.esi),
+    other: num(split.other ?? row.other),
+    note: String(row.note || row.remarks || ''),
+    status: String(row.status || ''),
     createdAt: String(row.created_at || ''),
     raw: row,
   }
 }
 
-/** GET /api/payroll/salary-transactions/?user= */
-export const fetchSalaryTransactions = async (tenantSlug, { userId } = {}) => {
-  const id = requireId(userId, 'Employee')
+/**
+ * GET /api/payroll/salary-transactions/
+ * Staff Payouts list — params match OHM Transaction.jsx port guide.
+ */
+export const fetchSalaryTransactions = async (tenantSlug, params = {}) => {
+  const page = Number(params.page) || 1
+  const pageSize = Number(params.pageSize) || 20
+  const userId = params.userId || params.user
   const { data } = await api.get('api/payroll/salary-transactions/', {
     ...tenantOpts(tenantSlug),
-    params: { user: id },
+    params: cleanParams({
+      page,
+      page_size: pageSize,
+      search: params.search,
+      user: userId,
+      payment_method: params.paymentMethod,
+      status: params.status,
+      salary_report__start_date: params.startDate || params.salaryReportStartDate,
+      salary_report__end_date: params.endDate || params.salaryReportEndDate,
+      ordering: params.ordering,
+    }),
   })
-  return asList(data).map(normalizeSalaryTransaction).filter((r) => r.id)
+  const results = asList(data).map(normalizeSalaryTransaction).filter((r) => r.id)
+  const count = Number(data?.count)
+  const resolvedCount = Number.isFinite(count) ? count : results.length
+  return {
+    results,
+    count: resolvedCount,
+    next: data?.next || null,
+    previous: data?.previous || null,
+    page: Number(data?.current_page) || page,
+    totalPages:
+      Number(data?.total_pages) ||
+      Math.max(1, Math.ceil(resolvedCount / pageSize) || 1),
+  }
 }
 
 /** GET /api/payroll/salary-transactions/:id/ */

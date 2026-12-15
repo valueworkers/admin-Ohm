@@ -36,6 +36,18 @@ const statusChip = (status) => {
   return 'rounded-full bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-600'
 }
 
+/** Owner may be an id, email string, or `{ id, email }`. */
+const formatOwner = (owner) => {
+  if (owner == null || owner === '') return '—'
+  if (typeof owner === 'object') {
+    const email = String(owner.email || '').trim()
+    const id = owner.id != null ? String(owner.id).trim() : ''
+    if (email && id) return `${email} (${id})`
+    return email || id || '—'
+  }
+  return String(owner)
+}
+
 const TenantDetail = () => {
   const { tenantId } = useParams()
   const [tenant, setTenant] = useState(null)
@@ -142,7 +154,7 @@ const TenantDetail = () => {
             'Tags',
             Array.isArray(tenant.tags) && tenant.tags.length ? tenant.tags.join(', ') : '—',
           ],
-          ['Owner id', tenant.owner ?? '—'],
+          ['Owner', formatOwner(tenant.owner)],
           ['Modules', modules.length],
           ['Domains', domains.length],
           ['Subscriptions', subscriptions.length],
