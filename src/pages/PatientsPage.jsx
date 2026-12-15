@@ -34,7 +34,7 @@ import { useAccess } from '../hooks/useAccess'
 import { useColumnOrder } from '../hooks/useColumnOrder'
 import { useColumnVisibility } from '../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../utils/errors'
-import { resolveCatalogTenantSlug } from '../utils/tenantHeader'
+import { resolveCatalogTenantSlug, resolveRolesTenantSlug } from '../utils/tenantHeader'
 import {
   btnGhost,
   btnPrimary,
@@ -340,7 +340,9 @@ const formFromRow = (row = {}) => ({
 const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
   const access = useAccess()
   const canWrite = canWriteProp ?? access.canWrite
-  const tenantSlug = resolveCatalogTenantSlug(access.tenant)
+  const tenantSlug =
+    resolveCatalogTenantSlug(access.tenant) ||
+    (!access.isSuperAdmin ? resolveRolesTenantSlug() : '')
 
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(false)
@@ -348,13 +350,13 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [genderFilter, setGenderFilter] = useState('')
-  const [activeFilter, setActiveFilter] = useState('true')
+  const [activeFilter, setActiveFilter] = useState('')
   const [probonoFilter, setProbonoFilter] = useState('')
   const [bloodFilter, setBloodFilter] = useState('')
   const [feesFilter, setFeesFilter] = useState('')
   const [locationTypeFilter, setLocationTypeFilter] = useState('')
   const [localityFilter, setLocalityFilter] = useState('')
-  const [sortBy, setSortBy] = useState('-registration_date')
+  const [sortBy, setSortBy] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [count, setCount] = useState(0)
@@ -504,7 +506,7 @@ const PatientsPage = ({ canWrite: canWriteProp, eyebrow } = {}) => {
     setFeesFilter('')
     setLocationTypeFilter('')
     setLocalityFilter('')
-    setSortBy('-registration_date')
+    setSortBy('')
     setPage(1)
     setOpenHeaderFilter(null)
   }

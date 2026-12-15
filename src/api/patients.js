@@ -192,12 +192,12 @@ export const buildPatientBody = (form = {}) => {
   })
 }
 
-/** GET /api/billing/patients/ */
+/** GET /api/billing/patients/?page=&page_size= — requires X-Tenant. */
 export const fetchPatients = async (
   tenantSlug,
   {
     page = 1,
-    pageSize = 100,
+    pageSize = 20,
     search,
     status,
     isActive,
@@ -212,18 +212,17 @@ export const fetchPatients = async (
   } = {},
 ) => {
   const activeParam =
-    status ??
-    (isActive === true || isActive === 'true'
+    status === true || status === 'true' || isActive === true || isActive === 'true'
       ? 'true'
-      : isActive === false || isActive === 'false'
+      : status === false || status === 'false' || isActive === false || isActive === 'false'
         ? 'false'
-        : undefined)
+        : undefined
 
   const boolParam = (value) =>
     value === true || value === 'true'
-      ? true
+      ? 'true'
       : value === false || value === 'false'
-        ? false
+        ? 'false'
         : undefined
 
   const { data } = await api.get('api/billing/patients/', {
@@ -231,7 +230,6 @@ export const fetchPatients = async (
       page,
       page_size: pageSize,
       search,
-      status: activeParam,
       is_active: activeParam,
       is_deleted: boolParam(isDeleted),
       gender: gender ? String(gender).toLowerCase() : undefined,
@@ -239,25 +237,22 @@ export const fetchPatients = async (
       blood_group: bloodGroup || undefined,
       is_registration_fees_paid: boolParam(isRegistrationFeesPaid),
       location_type: locationType || undefined,
-      locality: locality || undefined,
+      booking_locality: locality || undefined,
       ordering,
     }),
     ...tenantOpts(tenantSlug),
   })
-  let results = asList(data).map(normalizePatient)
-  if (locationType) {
-    const needle = String(locationType).toUpperCase()
-    results = results.filter((r) => String(r.location_type || '').toUpperCase() === needle)
-  }
-  if (locality) {
-    const needle = String(locality).toLowerCase()
-    results = results.filter((r) => String(r.locality || '').toLowerCase() === needle)
-  }
+  const results = asList(data).map(normalizePatient).filter((r) => r.id)
+  const count = Number(data?.count)
   return {
-    count: Number(data?.count) || results.length,
+    count: Number.isFinite(count) ? count : results.length,
     results,
     next: data?.next || null,
     previous: data?.previous || null,
+    page: Number(data?.current_page) || page,
+    totalPages:
+      Number(data?.total_pages) ||
+      Math.max(1, Math.ceil((Number.isFinite(count) ? count : results.length) / pageSize) || 1),
   }
 }
 

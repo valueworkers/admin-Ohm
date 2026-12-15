@@ -19,7 +19,6 @@ import {
   STATUS_TRANSITIONS,
   buildBookingEditBody,
   changePrimaryBookingStatus,
-  createPrimaryBooking,
   createTernaryService,
   deletePrimaryBooking,
   fetchPrimaryBookings,
@@ -31,7 +30,6 @@ import {
 } from '../api/billingBookings'
 import { fetchPackages } from '../api/billingCatalog'
 import { fetchServicesDropdown, fetchVenues } from '../api/catalog'
-import { fetchPatientsDropdown, patientFullName } from '../api/patients'
 import ColumnChooser from '../components/ui/ColumnChooser'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 import DraggableTh from '../components/ui/DraggableTh'
@@ -107,24 +105,6 @@ const SECONDARY_COLS = [
   { id: 'status', label: 'Status' },
   { id: 'actions', label: 'Actions' },
 ]
-
-const emptyCreate = () => ({
-  step: 1,
-  patientId: '',
-  patientLabel: '',
-  bookingType: 'IN_HOUSE',
-  packageId: '',
-  venueId: '',
-  clientAddress: '',
-  startDate: '',
-  startTime: '09:00',
-  endDate: '',
-  endTime: '18:00',
-  discountAmount: '0.00',
-  premiumAmount: '0.00',
-  autoContinue: false,
-  notes: '',
-})
 
 const emptyServiceForm = () => ({
   bookingId: '',
@@ -237,11 +217,6 @@ const OpsBookingPage = () => {
   const [openHeaderFilter, setOpenHeaderFilter] = useState(null)
   const headerFilterRef = useRef(null)
 
-  const [createOpen, setCreateOpen] = useState(false)
-  const [createForm, setCreateForm] = useState(emptyCreate)
-  const [creating, setCreating] = useState(false)
-  const [patientOptions, setPatientOptions] = useState([])
-  const [patientQuery, setPatientQuery] = useState('')
   const [packages, setPackages] = useState([])
   const [venues, setVenues] = useState([])
   const [deleteTarget, setDeleteTarget] = useState(null)
@@ -628,74 +603,6 @@ const OpsBookingPage = () => {
     }
   }, [tenantSlug])
 
-  const searchPatients = useCallback(
-    async (q) => {
-      if (!tenantSlug) return
-      try {
-        const list = await fetchPatientsDropdown(tenantSlug, { search: q || undefined })
-        setPatientOptions(list.slice(0, 40))
-      } catch {
-        setPatientOptions([])
-      }
-    },
-    [tenantSlug],
-  )
-
-  const openCreate = () => {
-    setCreateForm(emptyCreate())
-    setPatientQuery('')
-    setCreateOpen(true)
-    loadCreateLookups()
-    searchPatients('')
-  }
-
-  const submitCreate = async (e) => {
-    e.preventDefault()
-    if (!tenantSlug || !canWrite) return
-    if (createForm.step === 1) {
-      if (!createForm.patientId) {
-        setStatus({ type: 'error', message: 'Select a patient.' })
-        return
-      }
-      if (!createForm.bookingType) {
-        setStatus({ type: 'error', message: 'Select a booking type.' })
-        return
-      }
-      setCreateForm((f) => ({ ...f, step: 2 }))
-      return
-    }
-    if (!createForm.packageId) {
-      setStatus({ type: 'error', message: 'Package is required.' })
-      return
-    }
-    if (!createForm.startDate || !createForm.endDate) {
-      setStatus({ type: 'error', message: 'Start and end dates are required.' })
-      return
-    }
-    const isClient =
-      createForm.bookingType === 'CLIENT_SIDE' || createForm.bookingType === 'AT_HOME'
-    if (!isClient && !createForm.venueId) {
-      setStatus({ type: 'error', message: 'Venue is required for this booking type.' })
-      return
-    }
-    if (isClient && !createForm.clientAddress.trim()) {
-      setStatus({ type: 'error', message: 'Client address is required.' })
-      return
-    }
-    setCreating(true)
-    try {
-      await createPrimaryBooking(tenantSlug, createForm)
-      setStatus({ type: 'success', message: 'Booking created.' })
-      setCreateOpen(false)
-      setCreateForm(emptyCreate())
-      await loadPrimary()
-    } catch (err) {
-      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not create booking.') })
-    } finally {
-      setCreating(false)
-    }
-  }
-
   const handleDelete = async () => {
     if (!tenantSlug || !deleteTarget) return
     setDeleting(true)
@@ -1010,17 +917,6 @@ const OpsBookingPage = () => {
         title="Booking"
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
-            {canWrite ? (
-              <button
-                type="button"
-                className="inline-flex h-8 items-center gap-1 rounded-md bg-teal-600 px-2.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
-                onClick={openCreate}
-                disabled={!tenantSlug}
-              >
-                <FiPlus className="h-3.5 w-3.5" aria-hidden />
-                Create
-              </button>
-            ) : null}
             <button
               type="button"
               className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-700 px-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
@@ -1663,244 +1559,6 @@ const OpsBookingPage = () => {
             </div>
           </form>
         ) : null}
-      </Modal>
-
-      <Modal
-        open={createOpen}
-        title="Create new booking"
-        onClose={() => !creating && setCreateOpen(false)}
-        wide
-        footer={
-          <>
-            <button
-              type="button"
-              className={btnSecondary}
-              onClick={() => {
-                if (createForm.step === 2) setCreateForm((f) => ({ ...f, step: 1 }))
-                else setCreateOpen(false)
-              }}
-              disabled={creating}
-            >
-              {createForm.step === 2 ? 'Back' : 'Cancel'}
-            </button>
-            <button
-              type="submit"
-              form="ops-booking-create"
-              className={`${btnPrimary} !bg-teal-600 hover:!bg-teal-700`}
-              disabled={creating}
-            >
-              {creating ? 'Creating…' : createForm.step === 1 ? 'Continue' : 'Create booking'}
-            </button>
-          </>
-        }
-      >
-        <form id="ops-booking-create" className="space-y-4" onSubmit={submitCreate}>
-          {createForm.step === 1 ? (
-            <>
-              <div>
-                <label className={labelClass} htmlFor="create-patient-search">
-                  Patient *
-                </label>
-                <input
-                  id="create-patient-search"
-                  className={fieldClass}
-                  placeholder="Search and select patient…"
-                  value={patientQuery}
-                  onChange={(e) => {
-                    setPatientQuery(e.target.value)
-                    searchPatients(e.target.value)
-                  }}
-                />
-                <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-stone-200">
-                  {patientOptions.length === 0 ? (
-                    <p className="px-3 py-2 text-xs text-stone-500">No patients found.</p>
-                  ) : (
-                    patientOptions.map((p) => {
-                      const selected = String(createForm.patientId) === String(p.id)
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className={`flex w-full px-3 py-2 text-left text-sm ${
-                            selected ? 'bg-brand-50 text-brand-800' : 'hover:bg-stone-50'
-                          }`}
-                          onClick={() => {
-                            setCreateForm((f) => ({
-                              ...f,
-                              patientId: String(p.id),
-                              patientLabel: patientFullName(p),
-                            }))
-                            setPatientQuery(patientFullName(p))
-                          }}
-                        >
-                          {patientFullName(p)}
-                          {p.phone ? (
-                            <span className="ml-2 text-xs text-stone-500">{p.phone}</span>
-                          ) : null}
-                        </button>
-                      )
-                    })
-                  )}
-                </div>
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="create-booking-type">
-                  Booking type *
-                </label>
-                <select
-                  id="create-booking-type"
-                  className={fieldClass}
-                  value={createForm.bookingType}
-                  onChange={(e) =>
-                    setCreateForm((f) => ({ ...f, bookingType: e.target.value }))
-                  }
-                >
-                  <option value="IN_HOUSE">In House</option>
-                  <option value="OPD">OPD</option>
-                  <option value="CLIENT_SIDE">Client Location</option>
-                </select>
-              </div>
-            </>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="sm:col-span-2 text-sm text-stone-600">
-                {createForm.patientLabel} · {locationLabel(createForm.bookingType)}
-              </div>
-              <div className="sm:col-span-2">
-                <label className={labelClass} htmlFor="create-package">
-                  Package *
-                </label>
-                <select
-                  id="create-package"
-                  className={fieldClass}
-                  value={createForm.packageId}
-                  onChange={(e) => setCreateForm((f) => ({ ...f, packageId: e.target.value }))}
-                  required
-                >
-                  <option value="">Select package…</option>
-                  {packages.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} · ₹{p.price}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {createForm.bookingType === 'CLIENT_SIDE' ? (
-                <div className="sm:col-span-2">
-                  <label className={labelClass} htmlFor="create-client-address">
-                    Client address *
-                  </label>
-                  <input
-                    id="create-client-address"
-                    className={fieldClass}
-                    value={createForm.clientAddress}
-                    onChange={(e) =>
-                      setCreateForm((f) => ({ ...f, clientAddress: e.target.value }))
-                    }
-                    required
-                  />
-                </div>
-              ) : (
-                <div className="sm:col-span-2">
-                  <label className={labelClass} htmlFor="create-venue">
-                    Venue *
-                  </label>
-                  <select
-                    id="create-venue"
-                    className={fieldClass}
-                    value={createForm.venueId}
-                    onChange={(e) => setCreateForm((f) => ({ ...f, venueId: e.target.value }))}
-                    required
-                  >
-                    <option value="">Select venue…</option>
-                    {venues.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div>
-                <label className={labelClass} htmlFor="create-start-date">
-                  Start date *
-                </label>
-                <input
-                  id="create-start-date"
-                  type="date"
-                  className={fieldClass}
-                  value={createForm.startDate}
-                  onChange={(e) => setCreateForm((f) => ({ ...f, startDate: e.target.value }))}
-                  required
-                />
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="create-end-date">
-                  End date *
-                </label>
-                <input
-                  id="create-end-date"
-                  type="date"
-                  className={fieldClass}
-                  value={createForm.endDate}
-                  onChange={(e) => setCreateForm((f) => ({ ...f, endDate: e.target.value }))}
-                  required
-                />
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="create-discount">
-                  Discount
-                </label>
-                <input
-                  id="create-discount"
-                  className={fieldClass}
-                  value={createForm.discountAmount}
-                  onChange={(e) =>
-                    setCreateForm((f) => ({ ...f, discountAmount: e.target.value }))
-                  }
-                  inputMode="decimal"
-                />
-              </div>
-              <div>
-                <label className={labelClass} htmlFor="create-premium">
-                  Premium
-                </label>
-                <input
-                  id="create-premium"
-                  className={fieldClass}
-                  value={createForm.premiumAmount}
-                  onChange={(e) =>
-                    setCreateForm((f) => ({ ...f, premiumAmount: e.target.value }))
-                  }
-                  inputMode="decimal"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className={labelClass} htmlFor="create-notes">
-                  Notes
-                </label>
-                <textarea
-                  id="create-notes"
-                  className={fieldClass}
-                  rows={2}
-                  value={createForm.notes}
-                  onChange={(e) => setCreateForm((f) => ({ ...f, notes: e.target.value }))}
-                />
-              </div>
-              <label className="inline-flex items-center gap-2 text-sm text-stone-700 sm:col-span-2">
-                <input
-                  type="checkbox"
-                  className="rounded border-stone-300 text-brand-600 focus:ring-brand-500"
-                  checked={createForm.autoContinue}
-                  onChange={(e) =>
-                    setCreateForm((f) => ({ ...f, autoContinue: e.target.checked }))
-                  }
-                />
-                Auto-renew
-              </label>
-            </div>
-          )}
-        </form>
       </Modal>
 
       <Modal

@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { FiEye, FiRefreshCw, FiTrash2 } from 'react-icons/fi'
-import { activateTenant, fetchTenants } from '../../api/tenants'
+import {
+  fetchPlatformAnalytics,
+  fetchTenantAnalytics,
+} from '../../api/platformAnalytics'
+import { activateTenant } from '../../api/tenants'
+import Modal from '../../components/ui/Modal'
 import PageHeader from '../../components/ui/PageHeader'
 import StatusBanner from '../../components/ui/StatusBanner'
 import { EmptyState, ErrorState, LoadingState, Panel } from '../../components/ui/PageState'
@@ -10,7 +15,6 @@ import {
   getTenant,
   listCollection,
   listTenantsByStatus,
-  platformStats,
   resetPlatformStore,
   subscribePlatform,
   updateTenantStatus,
@@ -20,6 +24,8 @@ import {
   btnGhost,
   btnPrimary,
   btnSecondary,
+  fieldClass,
+  labelClass,
   tableHeadClass,
   tableWrapClass,
 } from '../../utils/ui'
@@ -93,103 +99,419 @@ const withTenantName = (rows) =>
     tenant_name: getTenant(r.tenantId)?.name || r.tenantId || '—',
   }))
 
-export const PlatformAnalytics = () => {
-  const stats = useLive(() => platformStats(null))
-  const [tenants, setTenants] = useState([])
-  const [tenantsLoading, setTenantsLoading] = useState(true)
-  const [tenantsError, setTenantsError] = useState('')
+const moneyInr = (v) =>
+  new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(Number(v) || 0)
 
-  const loadTenants = useCallback(async () => {
-    setTenantsLoading(true)
-    setTenantsError('')
+const PERIOD_OPTIONS = [
+  { value: 'all', label: 'All time' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'quarterly', label: 'Quarterly' },
+  { value: 'yearly', label: 'Yearly' },
+]
+
+const STATUS_FILTER_OPTIONS = [
+  { value: '', label: 'All statuses' },
+  { value: 'active', label: 'Active' },
+  { value: 'provisioning', label: 'Provisioning' },
+  { value: 'suspended', label: 'Suspended' },
+]
+
+export const PlatformAnalytics = () => {
+  const [period, setPeriod] = useState('all')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [inspect, setInspect] = useState({
+    open: false,
+    tenantId: '',
+    name: '',
+    loading: false,
+    error: '',
+    detail: null,
+  })
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
     try {
-      const list = await fetchTenants()
-      setTenants(list)
+      setData(
+        await fetchPlatformAnalytics({
+          period,
+          status: statusFilter || undefined,
+        }),
+      )
     } catch (err) {
-      setTenants([])
-      setTenantsError(apiErrorMessage(err, 'Could not load tenants.'))
+      setData(null)
+      setError(apiErrorMessage(err, 'Could not load platform analytics.'))
     } finally {
-      setTenantsLoading(false)
+      setLoading(false)
     }
-  }, [])
+  }, [period, statusFilter])
 
   useEffect(() => {
-    loadTenants()
-  }, [loadTenants])
+    load()
+  }, [load])
 
-  const activeTenants = useMemo(
-    () =>
-      tenants.filter((t) => {
-        const s = String(t.status || '').toLowerCase()
-        return s !== 'suspended' && s !== 'offboarded' && s !== 'failed'
-      }),
-    [tenants]
-  )
+  const openInspect = async (row) => {
+    setInspect({
+      open: true,
+      tenantId: row.id,
+      name: row.name,
+      loading: true,
+      error: '',
+      detail: null,
+    })
+    try {
+      const detail = await fetchTenantAnalytics(row.id, { period })
+      setInspect({
+        open: true,
+        tenantId: row.id,
+        name: row.name,
+        loading: false,
+        error: '',
+        detail,
+      })
+    } catch (err) {
+      setInspect({
+        open: true,
+        tenantId: row.id,
+        name: row.name,
+        loading: false,
+        error: apiErrorMessage(err, 'Could not load tenant analytics.'),
+        detail: null,
+      })
+    }
+  }
+
+  const closeInspect = () =>
+    setInspect({
+      open: false,
+      tenantId: '',
+      name: '',
+      loading: false,
+      error: '',
+      detail: null,
+    })
+
+  const summary = data?.summary
+  const kpiCards = summary
+    ? [
+        ['Tenants', summary.tenants],
+        ['Lobby pending', summary.lobbyPending],
+        ['Booking value', moneyInr(summary.bookingValue)],
+        ['Total bookings', summary.totalBookings],
+        ['Patients', summary.patients],
+        ['Employees', summary.employees],
+        ['Services', summary.services],
+        ['Vendors', summary.vendors],
+        ['Amount collected', moneyInr(summary.amountCollected)],
+        ['Venues', summary.venues],
+        ['Resources', summary.resources],
+        ['Staff for hire', summary.staffForHire],
+      ]
+    : []
+
+  const tenantDetail = inspect.detail?.tenant
 
   return (
     <div className="space-y-4">
       <PageHeader
         eyebrow="Platform"
         title="Platform analytics"
-        description="Cross-tenant snapshot. Tenant list is live from the API."
+        description="Cross-tenant snapshot from the platform analytics API."
         actions={
-          <button
-            type="button"
-            className={btnSecondary}
-            onClick={loadTenants}
-            disabled={tenantsLoading}
-          >
-            <FiRefreshCw
-              className={`h-4 w-4 ${tenantsLoading ? 'animate-spin' : ''}`}
-              aria-hidden
-            />
-            Refresh tenants
+          <button type="button" className={btnSecondary} onClick={load} disabled={loading}>
+            <FiRefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden />
+            Refresh
           </button>
         }
       />
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[
-          ['Tenants', tenantsLoading ? '…' : activeTenants.length],
-          ['Lobby pending', stats.tenantsPending],
-          ['Booking value', `₹${stats.revenue.toLocaleString('en-IN')}`],
-          ['Total bookings', stats.bookings],
-          ['Patients', stats.patients],
-          ['Employees', stats.employees],
-          ['Services', stats.services],
-          ['Vendors', stats.vendors],
-        ].map(([label, value]) => (
-          <Panel key={label} className="p-4">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">{label}</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
-          </Panel>
-        ))}
-      </div>
-      <Panel>
-        <p className="text-base font-semibold text-slate-900">Tenants</p>
-        {tenantsLoading ? (
-          <LoadingState label="Loading tenants…" />
-        ) : tenantsError ? (
-          <ErrorState bare message={tenantsError} onRetry={loadTenants} />
-        ) : activeTenants.length === 0 ? (
-          <EmptyState bare title="No tenants" hint="No tenants returned from the API yet." />
-        ) : (
-          <ul className="mt-3 divide-y divide-slate-100 text-sm">
-            {activeTenants.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <div className="min-w-0">
-                  <span className="font-medium text-slate-800">{t.name}</span>
-                  {t.status ? (
-                    <span className="ml-2 text-xs text-stone-400">{t.status}</span>
-                  ) : null}
-                </div>
-                <Link to={`/tenants/${t.id}`} className="text-brand-700 hover:underline">
-                  Inspect
-                </Link>
-              </li>
+
+      <div className="flex flex-wrap items-end gap-2 rounded-xl border border-stone-200 bg-white p-3">
+        <label className="min-w-[10rem] text-xs font-medium text-stone-600">
+          Period
+          <select
+            className={`${fieldClass} mt-1`}
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+          >
+            {PERIOD_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
             ))}
-          </ul>
+          </select>
+        </label>
+        <label className="min-w-[10rem] text-xs font-medium text-stone-600">
+          Tenant status
+          <select
+            className={`${fieldClass} mt-1`}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            {STATUS_FILTER_OPTIONS.map((o) => (
+              <option key={o.value || 'all'} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {error ? <StatusBanner type="error" message={error} /> : null}
+
+      {loading && !data ? (
+        <Panel>
+          <LoadingState label="Loading platform analytics…" />
+        </Panel>
+      ) : error && !data ? (
+        <Panel>
+          <ErrorState bare message={error} onRetry={load} />
+        </Panel>
+      ) : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {kpiCards.map(([label, value]) => (
+              <Panel key={label} className="p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+                  {label}
+                </p>
+                <p className="mt-1 text-2xl font-bold text-slate-900">{value}</p>
+              </Panel>
+            ))}
+          </div>
+
+          {data ? (
+            <div className="grid gap-3 lg:grid-cols-2">
+              <Panel>
+                <p className="text-base font-semibold text-slate-900">Lobby</p>
+                <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                  {[
+                    ['Submitted', data.lobby.submitted],
+                    ['Approved', data.lobby.approved],
+                    ['Rejected', data.lobby.rejected],
+                    ['Provisioning', data.lobby.provisioning],
+                    ['Provisioned', data.lobby.provisioned],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg border border-stone-100 px-3 py-2">
+                      <dt className="text-[11px] font-bold uppercase tracking-wide text-stone-400">
+                        {label}
+                      </dt>
+                      <dd className="mt-0.5 text-lg font-semibold text-stone-900">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </Panel>
+              <Panel>
+                <p className="text-base font-semibold text-slate-900">Platform billing</p>
+                <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+                  {[
+                    ['Active subs', data.platformBilling.activeSubscriptions],
+                    ['Trial subs', data.platformBilling.trialSubscriptions],
+                    ['Platform revenue', moneyInr(data.platformBilling.platformRevenueCollected)],
+                    ['Platform bookings', data.platformBilling.platformBookingsCount],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg border border-stone-100 px-3 py-2">
+                      <dt className="text-[11px] font-bold uppercase tracking-wide text-stone-400">
+                        {label}
+                      </dt>
+                      <dd className="mt-0.5 text-lg font-semibold text-stone-900">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </Panel>
+            </div>
+          ) : null}
+
+          <Panel>
+            <p className="text-base font-semibold text-slate-900">Tenants</p>
+            {!data?.tenants?.length ? (
+              <EmptyState bare title="No tenants" hint="No tenants matched the current filters." />
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className={tableHeadClass}>
+                    <tr>
+                      <th className="px-3 py-2.5">Tenant</th>
+                      <th className="px-3 py-2.5">Status</th>
+                      <th className="px-3 py-2.5 text-right">Bookings</th>
+                      <th className="px-3 py-2.5 text-right">Booking value</th>
+                      <th className="px-3 py-2.5 text-right">Collected</th>
+                      <th className="px-3 py-2.5 text-right">Patients</th>
+                      <th className="px-3 py-2.5 text-right">Staff</th>
+                      <th className="px-3 py-2.5">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.tenants.map((t) => (
+                      <tr key={t.id} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5">
+                          <p className="font-medium text-slate-900">{t.name}</p>
+                          <p className="text-xs text-stone-400">{t.schemaName || '—'}</p>
+                        </td>
+                        <td className="px-3 py-2.5 text-stone-600">{t.status || '—'}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-stone-700">
+                          {t.totalBookings}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-stone-700">
+                          {moneyInr(t.bookingValue)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-stone-700">
+                          {moneyInr(t.amountCollected)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-stone-700">
+                          {t.patients}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-stone-700">
+                          {t.employees}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              className={btnGhost}
+                              onClick={() => openInspect(t)}
+                            >
+                              Inspect
+                            </button>
+                            <Link to={`/tenants/${t.id}`} className={btnGhost}>
+                              Detail
+                            </Link>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+        </>
+      )}
+
+      <Modal
+        open={inspect.open}
+        title={inspect.name ? `Inspect · ${inspect.name}` : 'Inspect tenant'}
+        onClose={closeInspect}
+        wide
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            {inspect.tenantId ? (
+              <Link to={`/tenants/${inspect.tenantId}`} className={btnSecondary} onClick={closeInspect}>
+                Open tenant
+              </Link>
+            ) : null}
+            <button type="button" className={btnPrimary} onClick={closeInspect}>
+              Close
+            </button>
+          </div>
+        }
+      >
+        {inspect.loading ? (
+          <LoadingState label="Loading tenant analytics…" />
+        ) : inspect.error ? (
+          <ErrorState bare message={inspect.error} onRetry={() => openInspect({ id: inspect.tenantId, name: inspect.name })} />
+        ) : tenantDetail ? (
+          <div className="space-y-4">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                ['Bookings', tenantDetail.totalBookings],
+                ['Booking value', moneyInr(tenantDetail.bookingValue)],
+                ['Collected', moneyInr(tenantDetail.amountCollected)],
+                ['Patients', tenantDetail.patients],
+                ['Employees', tenantDetail.employees],
+                ['Services', tenantDetail.services],
+                ['Vendors', tenantDetail.vendors],
+                ['Venues', tenantDetail.venues],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-stone-200 px-3 py-2">
+                  <p className={labelClass}>{label}</p>
+                  <p className="mt-0.5 text-base font-semibold text-stone-900">{value}</p>
+                </div>
+              ))}
+            </div>
+
+            {Object.keys(tenantDetail.bookingsByStatus || {}).length ? (
+              <div>
+                <p className="text-sm font-semibold text-stone-900">Bookings by status</p>
+                <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {Object.entries(tenantDetail.bookingsByStatus).map(([status, info]) => (
+                    <li
+                      key={status}
+                      className="flex items-center justify-between rounded-lg border border-stone-100 px-3 py-2 text-sm"
+                    >
+                      <span className="font-medium text-stone-700">{status.replace(/_/g, ' ')}</span>
+                      <span className="tabular-nums text-stone-600">
+                        {info.count} · {moneyInr(info.value)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {tenantDetail.monthlyRevenue?.length ? (
+              <div>
+                <p className="text-sm font-semibold text-stone-900">Monthly revenue</p>
+                <ul className="mt-2 divide-y divide-stone-100 text-sm">
+                  {tenantDetail.monthlyRevenue.map((m) => (
+                    <li key={m.month} className="flex justify-between py-2">
+                      <span className="text-stone-600">{m.month}</span>
+                      <span className="tabular-nums text-stone-900">
+                        {moneyInr(m.amountCollected)}
+                        <span className="ml-2 text-xs text-stone-400">
+                          {m.paymentsCount} payment{m.paymentsCount === 1 ? '' : 's'}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {tenantDetail.activeSubscription ? (
+              <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm">
+                <p className="font-semibold text-stone-900">Active subscription</p>
+                <p className="mt-1 text-stone-600">
+                  {[
+                    tenantDetail.activeSubscription.plan,
+                    tenantDetail.activeSubscription.status,
+                    tenantDetail.activeSubscription.startsAt
+                      ? `from ${new Date(tenantDetail.activeSubscription.startsAt).toLocaleDateString('en-IN')}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+            ) : null}
+
+            {tenantDetail.domains?.length ? (
+              <div>
+                <p className="text-sm font-semibold text-stone-900">Domains</p>
+                <ul className="mt-2 space-y-1 text-sm text-stone-600">
+                  {tenantDetail.domains.map((d) => (
+                    <li key={d.domain}>
+                      {d.domain}
+                      {d.isPrimary ? ' · Primary' : ''}
+                      {d.verified ? ' · Verified' : ' · Unverified'}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <EmptyState bare title="No detail" hint="Tenant analytics were empty." />
         )}
-      </Panel>
+      </Modal>
     </div>
   )
 }
