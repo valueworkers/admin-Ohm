@@ -21,11 +21,15 @@ import {
   uploadProductImage,
   variantKey,
 } from '../api/products'
+import ColumnChooser from '../components/ui/ColumnChooser'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
+import DraggableTh from '../components/ui/DraggableTh'
 import Modal from '../components/ui/Modal'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBanner from '../components/ui/StatusBanner'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/PageState'
+import { useColumnOrder } from '../hooks/useColumnOrder'
+import { useColumnVisibility } from '../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../utils/errors'
 import {
   btnGhost,
@@ -39,6 +43,17 @@ import {
 
 const NAME_MAX = 80
 const DESC_MAX = 16000
+
+const WIX_COLUMNS = [
+  { id: 'product', label: 'Product' },
+  { id: 'category', label: 'Category' },
+  { id: 'brand', label: 'Brand' },
+  { id: 'price', label: 'Price' },
+  { id: 'stock', label: 'Stock' },
+  { id: 'actions', label: 'Actions' },
+]
+const WIX_COL_IDS = WIX_COLUMNS.map((c) => c.id)
+const WIX_DEFAULT_VISIBLE = WIX_COL_IDS
 
 const emptyCreate = () => ({
   name: '',
@@ -111,13 +126,27 @@ const SkeletonRows = () => (
   </div>
 )
 
-const ResourcesPage = () => {
+const ResourcesPage = ({ embedded = false } = {}) => {
   const [rows, setRows] = useState([])
   const [currency, setCurrency] = useState(CURRENCY_FALLBACK)
   const [nextCursor, setNextCursor] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState('')
+  const { columnOrder, moveColumn } = useColumnOrder('sc_resources_wix_order_v1', WIX_COL_IDS)
+  const { visibleIds, toggleColumn, showAll, showDefault } = useColumnVisibility(
+    'sc_resources_wix_cols_v1',
+    WIX_COL_IDS,
+    WIX_DEFAULT_VISIBLE,
+  )
+  const visibleColumns = useMemo(
+    () =>
+      columnOrder
+        .filter((id) => visibleIds.includes(id))
+        .map((id) => WIX_COLUMNS.find((c) => c.id === id))
+        .filter(Boolean),
+    [columnOrder, visibleIds],
+  )
   const [status, setStatus] = useState({ type: '', message: '' })
   const [search, setSearch] = useState('')
   const [searchApplied, setSearchApplied] = useState('')
@@ -771,31 +800,52 @@ const ResourcesPage = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader
-        eyebrow="Wix catalog"
-        title="Resources"
-        description="Create and manage Wix Stores products (Catalog V3)."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={btnSecondary}
-              onClick={() => load({ q: searchApplied })}
-              disabled={loading}
-            >
-              <FiRefreshCw
-                className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
-                aria-hidden
-              />
-              Refresh
-            </button>
-            <button type="button" className={btnPrimary} onClick={openCreate}>
-              <FiPlus className="h-4 w-4" aria-hidden />
-              Add product
-            </button>
-          </div>
-        }
-      />
+      {embedded ? (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={btnSecondary}
+            onClick={() => load({ q: searchApplied })}
+            disabled={loading}
+          >
+            <FiRefreshCw
+              className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
+              aria-hidden
+            />
+            Refresh
+          </button>
+          <button type="button" className={btnPrimary} onClick={openCreate}>
+            <FiPlus className="h-4 w-4" aria-hidden />
+            Add product
+          </button>
+        </div>
+      ) : (
+        <PageHeader
+          eyebrow="Wix catalog"
+          title="Resources"
+          description="Create and manage Wix Stores products (Catalog V3)."
+          actions={
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={btnSecondary}
+                onClick={() => load({ q: searchApplied })}
+                disabled={loading}
+              >
+                <FiRefreshCw
+                  className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
+                  aria-hidden
+                />
+                Refresh
+              </button>
+              <button type="button" className={btnPrimary} onClick={openCreate}>
+                <FiPlus className="h-4 w-4" aria-hidden />
+                Add product
+              </button>
+            </div>
+          }
+        />
+      )}
 
       <form
         className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center"
@@ -824,6 +874,13 @@ const ResourcesPage = () => {
         <button type="submit" className={btnSecondary} disabled={loading}>
           Search
         </button>
+        <ColumnChooser
+          columns={WIX_COLUMNS}
+          visibleIds={visibleIds}
+          onToggle={toggleColumn}
+          onShowAll={showAll}
+          onShowDefault={showDefault}
+        />
       </form>
 
       <StatusBanner type={status.type} message={status.message} />
@@ -854,12 +911,17 @@ const ResourcesPage = () => {
                 <thead className={tableHeadClass}>
                   <tr>
                     <th className="w-10 px-2 py-3" aria-label="Expand" />
-                    <th className="px-4 py-3">Product</th>
-                    <th className="px-4 py-3">Category</th>
-                    <th className="px-4 py-3">Brand</th>
-                    <th className="px-4 py-3">Price</th>
-                    <th className="px-4 py-3">Stock</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
+                    {visibleColumns.map((col) => (
+                      <DraggableTh
+                        key={col.id}
+                        id={col.id}
+                        onReorder={moveColumn}
+                        align={col.id === 'actions' ? 'right' : 'left'}
+                        className="whitespace-nowrap text-[10px] font-semibold uppercase tracking-wide text-stone-500"
+                      >
+                        {col.label}
+                      </DraggableTh>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">
@@ -868,6 +930,106 @@ const ResourcesPage = () => {
                     const open = expandedIds.has(id)
                     const loadingV = expandLoading.has(id)
                     const variants = variantsById[id] || []
+                    const renderCol = (colId) => {
+                      if (colId === 'product') {
+                        return (
+                          <div className="flex items-center gap-3">
+                            {row.image ? (
+                              <img
+                                src={row.image}
+                                alt=""
+                                className="h-10 w-10 rounded-lg object-cover ring-1 ring-stone-200"
+                              />
+                            ) : (
+                              <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-stone-100 text-xs text-stone-400">
+                                —
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <p className="font-medium text-stone-900">{row.name}</p>
+                              <div className="mt-0.5 flex flex-wrap gap-1">
+                                {row.hasVariants ? (
+                                  <span className="inline-flex rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-800">
+                                    {row.variantCount || variants.length || '—'} variants
+                                  </span>
+                                ) : null}
+                                {row.visible === false ? (
+                                  <span className="inline-flex rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-600">
+                                    Hidden
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      }
+                      if (colId === 'category') {
+                        return categoryLabel(row) ? (
+                          <span className="inline-flex max-w-[180px] rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-700">
+                            <span
+                              className="truncate"
+                              title={row.categoryPath || categoryLabel(row)}
+                            >
+                              {categoryLabel(row)}
+                            </span>
+                          </span>
+                        ) : (
+                          '—'
+                        )
+                      }
+                      if (colId === 'brand') return row.brand || '—'
+                      if (colId === 'price') {
+                        return <PriceCell product={row} currency={currency} />
+                      }
+                      if (colId === 'stock') {
+                        return (
+                          <div className="flex flex-col gap-1">
+                            <span
+                              className={`inline-flex w-fit rounded-md px-2 py-0.5 text-xs font-semibold ${
+                                row.visible === false
+                                  ? 'bg-stone-100 text-stone-600'
+                                  : 'bg-emerald-50 text-emerald-800'
+                              }`}
+                            >
+                              {row.visible === false ? 'Hidden' : 'Visible'}
+                            </span>
+                            <span
+                              className={`inline-flex w-fit rounded-md px-2 py-0.5 text-xs font-semibold ${
+                                row.inStock
+                                  ? 'bg-emerald-50 text-emerald-800'
+                                  : 'bg-stone-100 text-stone-600'
+                              }`}
+                            >
+                              {row.inStock ? 'In stock' : 'Out of stock'}
+                            </span>
+                          </div>
+                        )
+                      }
+                      if (colId === 'actions') {
+                        return (
+                          <div className="flex justify-end gap-1">
+                            <button
+                              type="button"
+                              className={btnGhost}
+                              onClick={() => openEdit(row)}
+                              aria-label={`Edit ${row.name}`}
+                            >
+                              <FiEdit2 className="h-3.5 w-3.5" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className={`${btnGhost} text-rose-600`}
+                              onClick={() => setDeleteTarget(row)}
+                              aria-label={`Delete ${row.name}`}
+                            >
+                              <FiTrash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )
+                      }
+                      return null
+                    }
                     return (
                       <Fragment key={id}>
                         <tr className="hover:bg-stone-50/80">
@@ -895,103 +1057,22 @@ const ResourcesPage = () => {
                               <span className="inline-block w-8" />
                             )}
                           </td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-3">
-                              {row.image ? (
-                                <img
-                                  src={row.image}
-                                  alt=""
-                                  className="h-10 w-10 rounded-lg object-cover ring-1 ring-stone-200"
-                                />
-                              ) : (
-                                <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-stone-100 text-xs text-stone-400">
-                                  —
-                                </span>
-                              )}
-                              <div className="min-w-0">
-                                <p className="font-medium text-stone-900">
-                                  {row.name}
-                                </p>
-                                <div className="mt-0.5 flex flex-wrap gap-1">
-                                  {row.hasVariants ? (
-                                    <span className="inline-flex rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-800">
-                                      {row.variantCount || variants.length || '—'}{' '}
-                                      variants
-                                    </span>
-                                  ) : null}
-                                  {row.visible === false ? (
-                                    <span className="inline-flex rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-600">
-                                      Hidden
-                                    </span>
-                                  ) : null}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 text-stone-600">
-                            {categoryLabel(row) ? (
-                              <span className="inline-flex max-w-[180px] rounded-md bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-700">
-                                <span className="truncate" title={row.categoryPath || categoryLabel(row)}>
-                                  {categoryLabel(row)}
-                                </span>
-                              </span>
-                            ) : (
-                              '—'
-                            )}
-                          </td>
-                          <td className="px-4 py-3 text-stone-600">
-                            {row.brand || '—'}
-                          </td>
-                          <td className="px-4 py-3">
-                            <PriceCell product={row} currency={currency} />
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex flex-col gap-1">
-                              <span
-                                className={`inline-flex w-fit rounded-md px-2 py-0.5 text-xs font-semibold ${
-                                  row.visible === false
-                                    ? 'bg-stone-100 text-stone-600'
-                                    : 'bg-emerald-50 text-emerald-800'
-                                }`}
-                              >
-                                {row.visible === false ? 'Hidden' : 'Visible'}
-                              </span>
-                              <span
-                                className={`inline-flex w-fit rounded-md px-2 py-0.5 text-xs font-semibold ${
-                                  row.inStock
-                                    ? 'bg-emerald-50 text-emerald-800'
-                                    : 'bg-stone-100 text-stone-600'
-                                }`}
-                              >
-                                {row.inStock ? 'In stock' : 'Out of stock'}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex justify-end gap-1">
-                              <button
-                                type="button"
-                                className={btnGhost}
-                                onClick={() => openEdit(row)}
-                                aria-label={`Edit ${row.name}`}
-                              >
-                                <FiEdit2 className="h-3.5 w-3.5" />
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className={`${btnGhost} text-rose-600`}
-                                onClick={() => setDeleteTarget(row)}
-                                aria-label={`Delete ${row.name}`}
-                              >
-                                <FiTrash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </td>
+                          {visibleColumns.map((col) => (
+                            <td
+                              key={col.id}
+                              className={`px-4 py-3 ${
+                                col.id === 'brand' || col.id === 'category'
+                                  ? 'text-stone-600'
+                                  : ''
+                              }`}
+                            >
+                              {renderCol(col.id)}
+                            </td>
+                          ))}
                         </tr>
                         {open ? (
                           <tr className="bg-stone-50/90">
-                            <td colSpan={7} className="px-4 py-3">
+                            <td colSpan={visibleColumns.length + 1} className="px-4 py-3">
                               {loadingV ? (
                                 <p className="pl-10 text-sm text-stone-500">
                                   Loading variants…

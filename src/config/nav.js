@@ -118,14 +118,6 @@ export const NAV_ITEMS = [
       },
       {
         type: 'link',
-        to: '/ops/inventory-management',
-        title: 'Resource Booking',
-        icon: FiPackage,
-        needsTenant: true,
-        featureKey: 'inventory_management',
-      },
-      {
-        type: 'link',
         to: '/ops/emr',
         title: 'Document Manager',
         icon: FiFolder,

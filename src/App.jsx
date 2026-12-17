@@ -32,8 +32,7 @@ import PaymentDetailPage from './pages/PaymentDetailPage'
 import PaymentsPage from './pages/PaymentsPage'
 import PlatformBookingsPage from './pages/PlatformBookingsPage'
 import QuotationsPage from './pages/QuotationsPage'
-import InventoryManagementPage from './pages/InventoryManagementPage'
-import ResourcesPage from './pages/ResourcesPage'
+import ResourcesDashboard from './pages/resources/ResourcesDashboard'
 import Roles from './pages/Roles'
 import ServicesPage from './pages/ServicesPage'
 import SettingsPage from './pages/SettingsPage'
@@ -113,7 +112,7 @@ const App = () => (
             <Route element={<RequireFeature />}>
               <Route path="ops/venues" element={<VenuesPage />} />
               <Route path="ops/services" element={<ServicesPage />} />
-              <Route path="ops/resources" element={<ResourcesPage />} />
+              <Route path="ops/resources" element={<ResourcesDashboard />} />
               <Route path="ops/emr" element={<DocumentManagerPage />} />
               <Route path="ops/analytics/attendance-master" element={<AttendanceMasterPage />} />
               <Route path="ops/analytics/reminders" element={<ModulePlaceholder />} />
@@ -126,7 +125,10 @@ const App = () => (
               <Route path="ops/staff/for-hire" element={<StaffForHirePage />} />
               <Route path="ops/customers" element={<PatientsPage />} />
               <Route path="ops/bookings" element={<Navigate to="/ops/booking" replace />} />
-              <Route path="ops/inventory-management" element={<InventoryManagementPage />} />
+              <Route
+                path="ops/inventory-management"
+                element={<Navigate to="/ops/resources" replace />}
+              />
               <Route path="ops/location-packages" element={<PackagesPage />} />
               <Route path="ops/locations" element={<Navigate to="/ops/location-packages" replace />} />
               <Route path="ops/packages" element={<Navigate to="/ops/location-packages" replace />} />

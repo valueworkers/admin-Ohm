@@ -536,12 +536,13 @@ export const fetchBillingInvoicesSummary = async (tenantSlug, params = {}) => {
     ...tenantOpts(tenantSlug),
   })
   const raw = unwrap(data) || {}
-  // Live summary: { total_invoices, unpaid_count, partially_paid_count,
-  // remaining_amount, total_amount / paid_amount }. No separate customers field —
-  // OHM "Customers" KPI uses invoice list count / total_invoices.
+  // Live summary: generated_invoices, total_amount, paid_amount, remaining_amount,
+  // unpaid_count, partially_paid_count, paid_count, overdue_count.
+  // KPI "Total amount" uses total_amount (not paid_amount).
   const invoiceCount =
     Number(
-      raw.total_invoices ??
+      raw.generated_invoices ??
+        raw.total_invoices ??
         raw.invoice_count ??
         raw.invoices ??
         raw.count ??
@@ -571,6 +572,13 @@ export const fetchBillingInvoicesSummary = async (tenantSlug, params = {}) => {
           raw.partially_paid_invoices ??
           0,
       ) || 0,
+    overdue:
+      Number(
+        raw.overdue ??
+          raw.overdue_count ??
+          raw.overdue_invoices ??
+          0,
+      ) || 0,
     due:
       num(
         raw.due ??
@@ -579,7 +587,7 @@ export const fetchBillingInvoicesSummary = async (tenantSlug, params = {}) => {
           raw.total_due,
       ) ?? 0,
     total:
-      num(raw.paid_amount ?? raw.total ?? raw.total_amount ?? raw.paid_total) ?? 0,
+      num(raw.total_amount ?? raw.total ?? raw.invoice_total) ?? 0,
     paid: num(raw.paid_amount ?? raw.paid_total) ?? 0,
     invoiceCount,
     paidCount: Number(raw.paid_count ?? 0) || 0,

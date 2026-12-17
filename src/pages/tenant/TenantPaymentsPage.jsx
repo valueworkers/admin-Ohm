@@ -436,20 +436,23 @@ const TenantPaymentsPage = () => {
         customers: Number(invoiceSummary.customers) || invoiceCount,
         unpaid: invoiceSummary.unpaid || 0,
         partly: invoiceSummary.partly || 0,
+        overdue: invoiceSummary.overdue || 0,
         due: invoiceSummary.due || 0,
-        total: invoiceSummary.paid || invoiceSummary.total || 0,
+        total: invoiceSummary.total || 0,
         invoiceCount,
       }
     }
     let unpaid = 0
     let partly = 0
+    let overdue = 0
     let due = 0
     let total = 0
     for (const inv of invoiceRows) {
       const ps = paymentStatusOfInvoice(inv.status)
       if (ps === 'unpaid') unpaid += 1
       else if (ps === 'partly') partly += 1
-      total += Number(inv.amount_paid ?? inv.total) || 0
+      if (String(inv.status || '').toLowerCase().includes('overdue')) overdue += 1
+      total += Number(inv.total ?? inv.total_amount) || 0
       const bal = invoiceBalance(inv)
       due += bal > 0 ? bal : 0
     }
@@ -457,6 +460,7 @@ const TenantPaymentsPage = () => {
       customers: invoiceCount,
       unpaid,
       partly,
+      overdue,
       due,
       total,
       invoiceCount,
@@ -1093,11 +1097,6 @@ const TenantPaymentsPage = () => {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
             {[
               {
-                label: 'Customers',
-                value: collectionStats.customers || collectionStats.invoiceCount || listCount || 0,
-                className: 'border-sky-200 bg-sky-50 text-sky-900',
-              },
-              {
                 label: 'Unpaid invoices',
                 value: collectionStats.unpaid,
                 className: 'border-rose-200 bg-rose-50 text-rose-900',
@@ -1108,12 +1107,17 @@ const TenantPaymentsPage = () => {
                 className: 'border-amber-200 bg-amber-50 text-amber-900',
               },
               {
+                label: 'Overdue',
+                value: collectionStats.overdue,
+                className: 'border-rose-300 bg-rose-100 text-rose-950',
+              },
+              {
                 label: 'Payment due',
                 value: money(collectionStats.due),
                 className: 'border-orange-200 bg-orange-50 text-orange-900',
               },
               {
-                label: 'Paid totals',
+                label: 'Total amount',
                 value: money(collectionStats.total),
                 className: 'border-blue-200 bg-blue-50 text-blue-900',
               },

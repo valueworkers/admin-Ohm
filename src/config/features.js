@@ -79,10 +79,10 @@ export const FEATURE_CATALOG = [
   {
     key: 'inventory_management',
     label: 'Resource Booking',
-    description: 'Stock and inventory for customers.',
-    group: 'Manage Customer',
+    description: 'Daily mapping and month-end resource invoices (Resources page toggle).',
+    group: 'Catalog',
     core: true,
-    route: '/ops/inventory-management',
+    route: '/ops/resources',
   },
   {
     key: 'leads',
