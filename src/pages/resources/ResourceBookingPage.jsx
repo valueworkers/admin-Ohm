@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FaWhatsapp } from 'react-icons/fa'
 import {
+  FiDownload,
   FiFileText,
+  FiLoader,
   FiPlus,
   FiRefreshCw,
   FiSearch,
@@ -14,7 +17,10 @@ import {
   fetchResourceInvoiceMonthEnd,
   gstSplitFromUi,
   issueResourceInvoiceMonthEnd,
+  resourceInvoicePk,
   resolveBillingResourcePks,
+  sendPatientResourceWhatsApp,
+  voidResourceInvoice,
 } from '../../api/careResourcesApi'
 import { fetchPatients } from '../../api/patients'
 import { getProduct, listProducts } from '../../api/products'
@@ -30,9 +36,11 @@ import { useAccess } from '../../hooks/useAccess'
 import { useColumnOrder } from '../../hooks/useColumnOrder'
 import { useColumnVisibility } from '../../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../../utils/errors'
+import { downloadExcelTable } from '../../utils/exportExcel'
 import { openResourceInvoicePrint } from '../../utils/resourceInvoicePrint'
 import { resolveCatalogTenantSlug } from '../../utils/tenantHeader'
 import {
+  btnDanger,
   btnGhost,
   btnPrimary,
   btnSecondary,
@@ -42,8 +50,8 @@ import {
   tableWrapClass,
 } from '../../utils/ui'
 
-const DAILY_ORDER_KEY = 'resourceBooking_daily_columnOrder'
-const DAILY_VIS_KEY = 'resourceBooking_daily_columnVisibility'
+const DAILY_ORDER_KEY = 'resourceBooking_daily_columnOrder_v2'
+const DAILY_VIS_KEY = 'resourceBooking_daily_columnVisibility_v2'
 const INV_ORDER_KEY = 'resourceBooking_invoice_columnOrder'
 const INV_VIS_KEY = 'resourceBooking_invoice_columnVisibility'
 const DEFAULT_PDF_LOGO = '/logoVaishnavi.png'
@@ -54,34 +62,28 @@ const GST_HALF = ['0', '2.5', '6', '9', '14']
 const GST_FULL = ['0', '5', '12', '18', '28']
 
 const DAILY_COLUMNS = [
+  { id: 'actions', label: 'Actions' },
   { id: 'patient', label: 'Patient' },
   { id: 'date', label: 'Date' },
   { id: 'resource', label: 'Resource' },
-  { id: 'variant', label: 'Variant' },
   { id: 'description', label: 'Description' },
+  { id: 'variant', label: 'Variant' },
   { id: 'specification', label: 'Specification' },
   { id: 'hsn', label: 'HSN' },
   { id: 'qty', label: 'Qty' },
   { id: 'uom', label: 'UOM' },
   { id: 'unitPrice', label: 'Unit price' },
   { id: 'gst', label: 'GST %' },
+  { id: 'taxable', label: 'Taxable' },
+  { id: 'cgst', label: 'CGST' },
+  { id: 'sgst', label: 'SGST' },
+  { id: 'igst', label: 'IGST' },
   { id: 'amount', label: 'Amount' },
-  { id: 'invoice', label: 'Invoice' },
-  { id: 'actions', label: 'Actions' },
+  { id: 'invoice', label: 'Invoice #' },
+  { id: 'invoiceStatus', label: 'Status' },
 ]
 
-const DAILY_DEFAULT = [
-  'patient',
-  'date',
-  'resource',
-  'variant',
-  'qty',
-  'unitPrice',
-  'gst',
-  'amount',
-  'invoice',
-  'actions',
-]
+const DAILY_DEFAULT = DAILY_COLUMNS.map((c) => c.id)
 
 const INV_COLUMNS = [
   { id: 'date', label: 'Date' },
@@ -109,6 +111,42 @@ const pillClass = (active) =>
       ? 'bg-white text-stone-900 shadow-sm'
       : 'text-stone-600 hover:text-stone-900'
   }`
+
+const VOID_STATUSES = new Set(['VOID', 'VOIDED', 'CANCELLED'])
+
+const invoiceStatusChip = (status) => {
+  const s = String(status || '').toUpperCase()
+  if (s === 'ISSUED') return 'bg-emerald-50 text-emerald-800'
+  if (VOID_STATUSES.has(s)) return 'bg-rose-50 text-rose-800'
+  return 'bg-amber-50 text-amber-900'
+}
+
+const isWhatsAppPending = (err) => {
+  const code = err?.response?.status
+  return code === 404 || code === 405 || code === 501
+}
+
+const dailyCellText = (row, colId) => {
+  if (colId === 'patient') return row.patientName || row.patient || ''
+  if (colId === 'date') return row.date || ''
+  if (colId === 'resource') return row.resourceName || row.resource || ''
+  if (colId === 'description') return row.description || ''
+  if (colId === 'variant') return row.resourceVariantLabel || ''
+  if (colId === 'specification') return row.specification || ''
+  if (colId === 'hsn') return row.hsnSac || ''
+  if (colId === 'qty') return row.quantity || ''
+  if (colId === 'uom') return row.uom || ''
+  if (colId === 'unitPrice') return row.unitPrice || ''
+  if (colId === 'gst') return row.gstRate || ''
+  if (colId === 'taxable') return row.taxable || ''
+  if (colId === 'cgst') return row.cgst || ''
+  if (colId === 'sgst') return row.sgst || ''
+  if (colId === 'igst') return row.igst || ''
+  if (colId === 'amount') return row.amount || ''
+  if (colId === 'invoice') return row.invoiceNumber || ''
+  if (colId === 'invoiceStatus') return row.invoiceStatus || ''
+  return ''
+}
 
 const SearchPick = ({
   id,
@@ -248,6 +286,8 @@ const ResourceBookingPage = () => {
   const [dailyError, setDailyError] = useState('')
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  const [selectedDailyId, setSelectedDailyId] = useState('')
+  const [whatsappBusy, setWhatsappBusy] = useState(false)
 
   const [mapOpen, setMapOpen] = useState(false)
   const [mapForm, setMapForm] = useState(() => emptyMapForm(todayIso()))
@@ -264,6 +304,8 @@ const ResourceBookingPage = () => {
   const [invoiceLoading, setInvoiceLoading] = useState(false)
   const [invoiceError, setInvoiceError] = useState('')
   const [issuing, setIssuing] = useState(false)
+  const [voiding, setVoiding] = useState(false)
+  const [voidOpen, setVoidOpen] = useState(false)
   const [pdfOpen, setPdfOpen] = useState(false)
   const [invoiceDoc, setInvoiceDoc] = useState(null)
   const [invoiceReceived, setInvoiceReceived] = useState(0)
@@ -337,6 +379,8 @@ const ResourceBookingPage = () => {
     }
     setDailyLoading(true)
     setDailyError('')
+    setSelectedDailyId('')
+    setStatus(null)
     try {
       const data = await fetchPatientResources(tenantSlug, {
         date: dateFilter,
@@ -514,9 +558,9 @@ const ResourceBookingPage = () => {
       })
 
       setMapOpen(false)
-      setStatus({ type: 'success', message: 'Resource mapped.' })
       setDateFilter(mapForm.date)
       await loadDaily()
+      setStatus({ type: 'success', message: 'Resource mapped.' })
     } catch (err) {
       setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not map resource.') })
     } finally {
@@ -530,12 +574,97 @@ const ResourceBookingPage = () => {
     try {
       await deletePatientResource(tenantSlug, deleteTarget.id)
       setDeleteTarget(null)
-      setStatus({ type: 'success', message: 'Mapping deleted.' })
       await loadDaily()
+      setStatus({ type: 'success', message: 'Mapping deleted.' })
     } catch (err) {
       setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not delete mapping.') })
     } finally {
       setDeleting(false)
+    }
+  }
+
+  const toggleDailyRadio = (id) => {
+    setSelectedDailyId((prev) => (String(prev) === String(id) ? '' : String(id)))
+  }
+
+  const dailyExportCols = useMemo(
+    () =>
+      dailyOrder
+        .filter((id) => dailyVis.includes(id) && id !== 'actions')
+        .map((id) => DAILY_COLUMNS.find((c) => c.id === id))
+        .filter(Boolean),
+    [dailyOrder, dailyVis],
+  )
+
+  const exportDailyExcel = () => {
+    if (!dailyRows.length) {
+      setStatus({ type: 'error', message: 'Nothing to export for this date.' })
+      return
+    }
+    try {
+      downloadExcelTable(
+        `resource-mapping-${dateFilter}`,
+        dailyExportCols.map((c) => c.label),
+        dailyRows.map((row) => dailyExportCols.map((c) => dailyCellText(row, c.id))),
+      )
+      setStatus({ type: 'success', message: 'Excel downloaded.' })
+    } catch (err) {
+      setStatus({ type: 'error', message: err?.message || 'Export failed.' })
+    }
+  }
+
+  const exportDailyPdf = () => {
+    if (!dailyRows.length) {
+      setStatus({ type: 'error', message: 'Nothing to print for this date.' })
+      return
+    }
+    const headers = dailyExportCols.map((c) => `<th>${c.label}</th>`).join('')
+    const body = dailyRows
+      .map(
+        (row) =>
+          `<tr>${dailyExportCols
+            .map((c) => `<td>${String(dailyCellText(row, c.id)).replace(/</g, '&lt;')}</td>`)
+            .join('')}</tr>`,
+      )
+      .join('')
+    const win = window.open('', '_blank', 'noopener,noreferrer,width=1000,height=700')
+    if (!win) {
+      setStatus({ type: 'error', message: 'Pop-up blocked. Allow pop-ups to print.' })
+      return
+    }
+    win.document.write(`<!DOCTYPE html><html><head><title>Daily mapping ${dateFilter}</title>
+      <style>body{font-family:Segoe UI,sans-serif;font-size:11px;padding:16px}
+      table{width:100%;border-collapse:collapse}th,td{border:1px solid #e7e5e4;padding:4px 6px}
+      th{background:#fafaf9;text-align:left;font-size:10px;text-transform:uppercase}</style>
+      </head><body><h1>Daily mapping · ${dateFilter}</h1>
+      <table><thead><tr>${headers}</tr></thead><tbody>${body}</tbody></table>
+      <script>window.onload=function(){setTimeout(function(){window.print()},200)}</script>
+      </body></html>`)
+    win.document.close()
+  }
+
+  const sendWhatsApp = async () => {
+    if (!tenantSlug || !selectedDailyId || whatsappBusy) return
+    setWhatsappBusy(true)
+    setStatus(null)
+    try {
+      await sendPatientResourceWhatsApp(tenantSlug, selectedDailyId)
+      setStatus({ type: 'success', message: 'WhatsApp sent for the selected mapping.' })
+    } catch (err) {
+      if (isWhatsAppPending(err)) {
+        setStatus({
+          type: 'info',
+          message:
+            'WhatsApp send API is still in progress. The selected mapping is kept ready to send.',
+        })
+      } else {
+        setStatus({
+          type: 'error',
+          message: apiErrorMessage(err, 'Could not send WhatsApp.'),
+        })
+      }
+    } finally {
+      setWhatsappBusy(false)
     }
   }
 
@@ -572,21 +701,85 @@ const ResourceBookingPage = () => {
     if (subTab === 'month' && invoicePatientId) loadInvoice()
   }, [subTab, invoicePatientId, billingMonth, loadInvoice])
 
+  const invoiceId = resourceInvoicePk(invoice || {})
+  const invoiceStatus = String(invoice?.status || '').toUpperCase()
+  const invoiceVoided = VOID_STATUSES.has(invoiceStatus)
+  const invoiceLineCount = (invoice?.items || []).length
+
   const issueInvoice = async () => {
-    if (!tenantSlug || !invoicePatientId || issuing) return
+    if (!tenantSlug || issuing) return
+    if (!invoicePatientId || !billingMonth) {
+      setStatus({ type: 'error', message: 'Select a patient and billing month first.' })
+      return
+    }
+    if (!invoiceLineCount) {
+      setStatus({ type: 'error', message: 'Issue needs at least one invoice line.' })
+      return
+    }
     setIssuing(true)
     setStatus(null)
     try {
-      const data = await issueResourceInvoiceMonthEnd(tenantSlug, {
+      await issueResourceInvoiceMonthEnd(tenantSlug, {
         patient: invoicePatientId,
         billingMonth,
       })
-      setInvoice(data)
-      setStatus({ type: 'success', message: `Issued ${data.invoiceNumber || 'invoice'}.` })
+      await loadInvoice()
+      setStatus({ type: 'success', message: 'Invoice issued.' })
     } catch (err) {
       setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not issue invoice.') })
     } finally {
       setIssuing(false)
+    }
+  }
+
+  const confirmVoid = async () => {
+    if (!tenantSlug || !invoiceId || voiding) return
+    setVoiding(true)
+    setStatus(null)
+    try {
+      await voidResourceInvoice(tenantSlug, invoiceId)
+      setVoidOpen(false)
+      setInvoicePatientId('')
+      setInvoice(null)
+      setInvoiceError('')
+      setInvoiceDoc(null)
+      setPdfOpen(false)
+      setStatus({ type: 'success', message: 'Invoice voided. Pick another patient to continue.' })
+    } catch (err) {
+      setStatus({ type: 'error', message: apiErrorMessage(err, 'Could not void invoice.') })
+    } finally {
+      setVoiding(false)
+    }
+  }
+
+  const exportInvoiceExcel = () => {
+    const lines = invoice?.items || []
+    if (!lines.length) {
+      setStatus({ type: 'error', message: 'Nothing to export for this patient / month.' })
+      return
+    }
+    try {
+      downloadExcelTable(
+        `resource-invoice-${invoicePatientId}-${billingMonth}`,
+        invCols.map((c) => c.label),
+        lines.map((line) =>
+          invCols.map((col) => {
+            if (col.id === 'date') return line.date
+            if (col.id === 'item') return [line.resourceName, line.variantLabel].filter(Boolean).join(' · ')
+            if (col.id === 'hsn') return line.hsn
+            if (col.id === 'qty') return line.qty
+            if (col.id === 'uom') return line.uom
+            if (col.id === 'rate') return line.unitPrice
+            if (col.id === 'gst') return line.gstRate
+            if (col.id === 'taxable') return line.taxable
+            if (col.id === 'amount') return line.amount
+            return ''
+          }),
+        ),
+      )
+      setStatus({ type: 'success', message: 'Excel downloaded.' })
+    } catch (err) {
+      setStatus({ type: 'error', message: err?.message || 'Export failed.' })
     }
   }
 
@@ -839,6 +1032,37 @@ const ResourceBookingPage = () => {
               onShowAll={showAllDaily}
               onShowDefault={showDefaultDaily}
             />
+            <button
+              type="button"
+              className={btnSecondary}
+              disabled={!dailyRows.length}
+              onClick={exportDailyPdf}
+            >
+              <FiFileText className="h-4 w-4" aria-hidden />
+              PDF
+            </button>
+            <button
+              type="button"
+              className={btnSecondary}
+              disabled={!dailyRows.length}
+              onClick={exportDailyExcel}
+            >
+              <FiDownload className="h-4 w-4" aria-hidden />
+              Excel
+            </button>
+            <button
+              type="button"
+              className={btnSecondary}
+              disabled={!selectedDailyId || whatsappBusy}
+              onClick={sendWhatsApp}
+            >
+              {whatsappBusy ? (
+                <FiLoader className="h-4 w-4 animate-spin" aria-hidden />
+              ) : (
+                <FaWhatsapp className="h-4 w-4 text-emerald-600" aria-hidden />
+              )}
+              WhatsApp
+            </button>
             <button type="button" className={btnPrimary} onClick={openMap}>
               <FiPlus className="h-4 w-4" aria-hidden />
               Map resource
@@ -862,6 +1086,9 @@ const ResourceBookingPage = () => {
                 <table className="min-w-full text-left text-sm">
                   <thead className={tableHeadClass}>
                     <tr>
+                      <th className="w-12 px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-stone-500">
+                        Select
+                      </th>
                       {dailyCols.map((col) => (
                         <DraggableTh
                           key={col.id}
@@ -877,25 +1104,37 @@ const ResourceBookingPage = () => {
                   <tbody>
                     {dailyRows.map((row) => (
                       <tr key={row.id} className="border-t border-stone-100 hover:bg-stone-50/80">
+                        <td className="px-3 py-2">
+                          <input
+                            type="radio"
+                            name="daily-mapping-select"
+                            className="border-stone-300 text-brand-600 focus:ring-brand-500"
+                            checked={String(selectedDailyId) === String(row.id)}
+                            onClick={() => toggleDailyRadio(row.id)}
+                            onChange={() => {}}
+                            aria-label={`Select mapping for ${row.patientName || row.patient}`}
+                          />
+                        </td>
                         {dailyCols.map((col) => {
                           let content = '—'
                           if (col.id === 'patient') content = row.patientName || row.patient
                           if (col.id === 'date') content = row.date
                           if (col.id === 'resource') content = row.resourceName || row.resource
-                          if (col.id === 'variant') content = row.resourceVariantLabel || '—'
                           if (col.id === 'description') content = row.description || '—'
+                          if (col.id === 'variant') content = row.resourceVariantLabel || '—'
                           if (col.id === 'specification') content = row.specification || '—'
                           if (col.id === 'hsn') content = row.hsnSac
                           if (col.id === 'qty') content = row.quantity
                           if (col.id === 'uom') content = row.uom
                           if (col.id === 'unitPrice') content = `₹${row.unitPrice}`
-                          if (col.id === 'gst') content = `${row.gstRate}%`
+                          if (col.id === 'gst') content = row.gstRate
+                          if (col.id === 'taxable') content = `₹${row.taxable}`
+                          if (col.id === 'cgst') content = `₹${row.cgst}`
+                          if (col.id === 'sgst') content = `₹${row.sgst}`
+                          if (col.id === 'igst') content = `₹${row.igst}`
                           if (col.id === 'amount') content = `₹${row.amount}`
-                          if (col.id === 'invoice') {
-                            content = row.invoiceNumber
-                              ? `${row.invoiceNumber} · ${row.invoiceStatus || ''}`
-                              : '—'
-                          }
+                          if (col.id === 'invoice') content = row.invoiceNumber || '—'
+                          if (col.id === 'invoiceStatus') content = row.invoiceStatus || '—'
                           if (col.id === 'actions') {
                             content = (
                               <button
@@ -909,7 +1148,16 @@ const ResourceBookingPage = () => {
                             )
                           }
                           return (
-                            <td key={col.id} className="px-3 py-2 text-stone-700">
+                            <td
+                              key={col.id}
+                              className={`px-3 py-2 text-stone-700 ${
+                                ['qty', 'unitPrice', 'gst', 'taxable', 'cgst', 'sgst', 'igst', 'amount'].includes(
+                                  col.id,
+                                )
+                                  ? 'whitespace-nowrap tabular-nums'
+                                  : ''
+                              }`}
+                            >
                               {content}
                             </td>
                           )
@@ -963,10 +1211,19 @@ const ResourceBookingPage = () => {
             <button
               type="button"
               className={btnPrimary}
-              disabled={!invoicePatientId || issuing}
+              disabled={!invoicePatientId || !billingMonth || !invoiceLineCount || issuing || voiding}
               onClick={issueInvoice}
             >
+              {issuing ? <FiLoader className="h-4 w-4 animate-spin" aria-hidden /> : null}
               {issuing ? 'Issuing…' : 'Issue'}
+            </button>
+            <button
+              type="button"
+              className={btnDanger}
+              disabled={!invoiceId || invoiceVoided || voiding || issuing}
+              onClick={() => setVoidOpen(true)}
+            >
+              Void
             </button>
             <button
               type="button"
@@ -977,6 +1234,15 @@ const ResourceBookingPage = () => {
               <FiFileText className="h-4 w-4" aria-hidden />
               PDF
             </button>
+            <button
+              type="button"
+              className={btnSecondary}
+              disabled={!invoiceLineCount}
+              onClick={exportInvoiceExcel}
+            >
+              <FiDownload className="h-4 w-4" aria-hidden />
+              Excel
+            </button>
           </div>
 
           {invoice ? (
@@ -984,8 +1250,8 @@ const ResourceBookingPage = () => {
               <span className="rounded-md bg-brand-50 px-2.5 py-1 font-semibold text-brand-800">
                 {invoice.invoiceNumber || 'Draft'}
               </span>
-              <span className="rounded-md bg-stone-100 px-2.5 py-1 font-medium text-stone-700">
-                {invoice.status || '—'}
+              <span className={`rounded-md px-2.5 py-1 font-medium ${invoiceStatusChip(invoice.status)}`}>
+                {invoice.status || 'DRAFT'}
               </span>
               <span className="rounded-md bg-stone-100 px-2.5 py-1 text-stone-600">
                 Total ₹{invoice.total}
@@ -1539,6 +1805,16 @@ const ResourceBookingPage = () => {
         loading={deleting}
         onConfirm={confirmDelete}
         onClose={() => !deleting && setDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={voidOpen}
+        title="Void invoice?"
+        message={`Void ${invoice?.invoiceNumber || 'this invoice'}? This cannot be undone from this screen.`}
+        confirmLabel="Void"
+        loading={voiding}
+        onConfirm={confirmVoid}
+        onClose={() => !voiding && setVoidOpen(false)}
       />
     </div>
   )

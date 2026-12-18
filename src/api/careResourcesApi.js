@@ -516,12 +516,30 @@ export const deletePatientResource = async (tenantSlug, id) => {
   return { id: str(id) }
 }
 
+/**
+ * POST /api/billing/patient-resources/{id}/whatsapp/
+ * Endpoint may still be rolling out — callers should treat 404/405/501 as pending.
+ */
+export const sendPatientResourceWhatsApp = async (tenantSlug, mappingId) => {
+  const id = str(mappingId)
+  if (!id) throw new Error('Select a mapping first.')
+  const { data } = await api.post(
+    `api/billing/patient-resources/${id}/whatsapp/`,
+    {},
+    tenantOpts(tenantSlug),
+  )
+  return unwrap(data) || { id }
+}
+
+export const resourceInvoicePk = (row = {}) =>
+  str(row.id ?? row.invoice_id ?? row.invoice ?? '')
+
 export const normalizeResourceInvoice = (row = {}) => {
   const items = Array.isArray(row.items) ? row.items : []
   const aggregated = Array.isArray(row.aggregated_items) ? row.aggregated_items : []
   const period = row.billing_period && typeof row.billing_period === 'object' ? row.billing_period : {}
   return {
-    id: String(row.id ?? ''),
+    id: resourceInvoicePk(row),
     invoiceNumber: str(row.invoice_number),
     status: str(row.status),
     patient: row.patient != null ? String(row.patient) : '',
@@ -602,6 +620,18 @@ export const issueResourceInvoiceMonthEnd = async (
     tenantOpts(tenantSlug),
   )
   return normalizeResourceInvoice(unwrap(data))
+}
+
+/** POST /api/billing/resource-invoices/{id}/void/ */
+export const voidResourceInvoice = async (tenantSlug, invoiceId) => {
+  const id = str(invoiceId)
+  if (!id) throw new Error('Invoice id is required to void.')
+  const { data } = await api.post(
+    `api/billing/resource-invoices/${id}/void/`,
+    {},
+    tenantOpts(tenantSlug),
+  )
+  return normalizeResourceInvoice(unwrap(data) || { id })
 }
 
 /** GET /api/billing/resource-invoices/ */
