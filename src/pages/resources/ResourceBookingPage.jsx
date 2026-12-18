@@ -8,6 +8,7 @@ import {
   FiRefreshCw,
   FiSearch,
   FiTrash2,
+  FiUpload,
 } from 'react-icons/fi'
 import {
   createPatientResource,
@@ -37,6 +38,11 @@ import { useColumnOrder } from '../../hooks/useColumnOrder'
 import { useColumnVisibility } from '../../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../../utils/errors'
 import { downloadExcelTable } from '../../utils/exportExcel'
+import {
+  downloadResourceMappingTemplate,
+  parseResourceMappingExcel,
+  RESOURCE_MAPPING_TEMPLATE_HEADERS,
+} from '../../utils/resourceMappingExcel'
 import { openResourceInvoicePrint } from '../../utils/resourceInvoicePrint'
 import { resolveCatalogTenantSlug } from '../../utils/tenantHeader'
 import {
@@ -288,6 +294,11 @@ const ResourceBookingPage = () => {
   const [deleting, setDeleting] = useState(false)
   const [selectedDailyId, setSelectedDailyId] = useState('')
   const [whatsappBusy, setWhatsappBusy] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importFile, setImportFile] = useState(null)
+  const [importBusy, setImportBusy] = useState(false)
+  const [importErrors, setImportErrors] = useState([])
+  const importFileRef = useRef(null)
 
   const [mapOpen, setMapOpen] = useState(false)
   const [mapForm, setMapForm] = useState(() => emptyMapForm(todayIso()))
@@ -641,6 +652,49 @@ const ResourceBookingPage = () => {
       <script>window.onload=function(){setTimeout(function(){window.print()},200)}</script>
       </body></html>`)
     win.document.close()
+  }
+
+  const openImport = () => {
+    setImportFile(null)
+    setImportErrors([])
+    setImportOpen(true)
+  }
+
+  const onImportFile = (file) => {
+    if (!file) return
+    const name = String(file.name || '').toLowerCase()
+    if (!name.endsWith('.xlsx') && !name.endsWith('.xls')) {
+      setImportFile(null)
+      setImportErrors(['Choose an .xlsx or .xls file.'])
+      return
+    }
+    setImportFile(file)
+    setImportErrors([])
+  }
+
+  const runImport = async () => {
+    if (!importFile || importBusy) return
+    setImportBusy(true)
+    setImportErrors([])
+    try {
+      const { rows, errors } = await parseResourceMappingExcel(importFile)
+      if (errors.length) {
+        setImportErrors(errors)
+        return
+      }
+      // Import POST is not available yet — do not guess an endpoint.
+      setImportOpen(false)
+      setStatus({
+        type: 'info',
+        message: `Import API is still in progress. ${rows.length} valid row${
+          rows.length === 1 ? '' : 's'
+        } parsed from the file and kept ready.`,
+      })
+    } catch (err) {
+      setImportErrors([err?.message || 'Could not read that Excel file.'])
+    } finally {
+      setImportBusy(false)
+    }
   }
 
   const sendWhatsApp = async () => {
@@ -1039,7 +1093,7 @@ const ResourceBookingPage = () => {
               onClick={exportDailyPdf}
             >
               <FiFileText className="h-4 w-4" aria-hidden />
-              PDF
+              Export PDF
             </button>
             <button
               type="button"
@@ -1048,7 +1102,11 @@ const ResourceBookingPage = () => {
               onClick={exportDailyExcel}
             >
               <FiDownload className="h-4 w-4" aria-hidden />
-              Excel
+              Export Excel
+            </button>
+            <button type="button" className={btnSecondary} onClick={openImport}>
+              <FiUpload className="h-4 w-4" aria-hidden />
+              Import Excel
             </button>
             <button
               type="button"
@@ -1795,6 +1853,91 @@ const ResourceBookingPage = () => {
         ) : (
           <EmptyState title="Nothing to preview" hint="Load a month-end invoice first." />
         )}
+      </Modal>
+
+      <Modal
+        open={importOpen}
+        title="Import Excel"
+        wide
+        onClose={() => !importBusy && setImportOpen(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              className={btnSecondary}
+              disabled={importBusy}
+              onClick={() => setImportOpen(false)}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              className={btnPrimary}
+              disabled={!importFile || importBusy}
+              onClick={runImport}
+            >
+              {importBusy ? <FiLoader className="h-4 w-4 animate-spin" aria-hidden /> : null}
+              {importBusy ? 'Checking…' : 'Import'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+            Import API is in progress. You can download the template and validate a file now; rows
+            are not posted until the CARE import endpoint is ready.
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-stone-800">Required columns</p>
+            <p className="mt-1 text-xs text-stone-500">
+              Resource ID and Variant ID must be integer CARE catalog PKs — never Wix UUIDs.
+            </p>
+            <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-stone-600">
+              {RESOURCE_MAPPING_TEMPLATE_HEADERS.map((h) => (
+                <li key={h}>{h}</li>
+              ))}
+            </ul>
+          </div>
+          <button
+            type="button"
+            className={btnSecondary}
+            onClick={() => {
+              try {
+                downloadResourceMappingTemplate()
+              } catch (err) {
+                setImportErrors([err?.message || 'Could not download the template.'])
+              }
+            }}
+          >
+            <FiDownload className="h-4 w-4" aria-hidden />
+            Download Excel template
+          </button>
+          <div>
+            <label className={labelClass} htmlFor="rb-import-file">
+              Excel file (.xlsx / .xls)
+            </label>
+            <input
+              ref={importFileRef}
+              id="rb-import-file"
+              type="file"
+              accept=".xlsx,.xls"
+              className="block w-full text-sm text-stone-600 file:mr-2 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-brand-800"
+              onChange={(e) => onImportFile(e.target.files?.[0])}
+            />
+            {importFile ? (
+              <p className="mt-1 text-xs text-stone-500">{importFile.name}</p>
+            ) : (
+              <p className="mt-1 text-xs text-stone-500">Import stays disabled until a file is chosen.</p>
+            )}
+          </div>
+          {importErrors.length ? (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+              {importErrors.map((msg) => (
+                <p key={msg}>{msg}</p>
+              ))}
+            </div>
+          ) : null}
+        </div>
       </Modal>
 
       <ConfirmDialog
