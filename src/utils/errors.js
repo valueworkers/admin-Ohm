@@ -134,6 +134,28 @@ export const extractErrorMessage = (data, fallback = 'Something went wrong.') =>
   return fallback
 }
 
+export const friendlyError = (err, fallback = 'Something went wrong. Please try again.') => {
+  const data = err?.response?.data
+  if (data != null && data !== '') {
+    const msg = extractErrorMessage(data, '')
+    if (msg && !/^request failed with status code/i.test(msg) && !/^network error$/i.test(msg)) {
+      return msg
+    }
+  }
+  if (!err?.response) {
+    if (err?.code === 'ERR_NETWORK' || /network error/i.test(err?.message || '')) {
+      return 'Could not reach the server. Check your connection and try again.'
+    }
+    if (err?.message) return err.message
+  }
+  const status = err?.response?.status
+  if (status === 401) return 'Your session has expired. Sign in again and retry.'
+  if (status === 403) return 'You do not have permission to do this.'
+  if (status === 404) return 'This invoice or record could not be found.'
+  if (status === 413) return 'The file is too large to upload.'
+  return fallback
+}
+
 export const apiErrorMessage = (error, fallback) => {
   const raw = extractErrorMessage(error?.response?.data, error?.message || fallback)
   return humanizeThrottleMessage(raw) || raw

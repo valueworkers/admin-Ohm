@@ -405,11 +405,17 @@ export const resolveBillingResourcePks = async (
 
 export const normalizePatientResource = (row = {}) => ({
   id: String(row.id ?? ''),
-  invoice: row.invoice != null ? String(row.invoice) : '',
-  invoiceNumber: str(row.invoice_number),
-  invoiceStatus: str(row.invoice_status),
+  invoice:
+    row.invoice && typeof row.invoice === 'object'
+      ? str(row.invoice.id ?? row.invoice.invoice_id)
+      : row.invoice != null
+        ? String(row.invoice)
+        : str(row.invoice_id),
+  invoiceNumber: str(row.invoice_number || row.invoice?.invoice_number),
+  invoiceStatus: str(row.invoice_status || row.invoice?.status),
   patient: row.patient != null ? String(row.patient) : '',
   patientName: str(row.patient_name),
+  patientPhone: str(row.patient_phone || row.patient_phone_number || row.phone),
   date: str(row.date),
   resource: intPk(row.resource),
   resourceName: str(row.resource_name),
@@ -516,23 +522,131 @@ export const deletePatientResource = async (tenantSlug, id) => {
   return { id: str(id) }
 }
 
-/**
- * POST /api/billing/patient-resources/{id}/whatsapp/
- * Endpoint may still be rolling out — callers should treat 404/405/501 as pending.
- */
-export const sendPatientResourceWhatsApp = async (tenantSlug, mappingId) => {
-  const id = str(mappingId)
-  if (!id) throw new Error('Select a mapping first.')
-  const { data } = await api.post(
-    `api/billing/patient-resources/${id}/whatsapp/`,
-    {},
-    tenantOpts(tenantSlug),
-  )
-  return unwrap(data) || { id }
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+const blobError = async (err) => {
+  const data = err?.response?.data
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    try {
+      const text = await data.text()
+      try {
+        err.response.data = JSON.parse(text)
+      } catch {
+        err.response.data = text
+      }
+    } catch {
+      /* keep original */
+    }
+  }
+  return err
 }
 
-export const resourceInvoicePk = (row = {}) =>
-  str(row.id ?? row.invoice_id ?? row.invoice ?? '')
+const filenameFromDisposition = (header, fallback) => {
+  const raw = String(header || '')
+  const star = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(raw)
+  if (star) {
+    try {
+      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''))
+    } catch {
+      /* fall through */
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(raw)
+  return plain ? plain[1].trim() : fallback
+}
+
+/** GET /api/catalog/resources/bulk-import-template/ → .xlsx blob */
+export const downloadResourceBulkImportTemplate = async (tenantSlug) => {
+  try {
+    const res = await api.get('api/catalog/resources/bulk-import-template/', {
+      ...tenantOpts(tenantSlug),
+      responseType: 'blob',
+      headers: { Accept: XLSX_MIME },
+    })
+    const blob = res.data instanceof Blob ? res.data : new Blob([res.data], { type: XLSX_MIME })
+    const filename = filenameFromDisposition(
+      res.headers?.['content-disposition'],
+      'resource-bulk-import-template.xlsx',
+    )
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    return { filename }
+  } catch (err) {
+    throw await blobError(err)
+  }
+}
+
+/** POST /api/catalog/resources/bulk-import/ (multipart) */
+export const importResourceBulkExcel = async (
+  tenantSlug,
+  file,
+  { venue, service, category } = {},
+) => {
+  if (!file) throw new Error('Choose an Excel file to import.')
+  const body = new FormData()
+  body.append('file', file)
+  body.append('import_usage', 'true')
+  body.append('dry_run', 'false')
+  if (str(venue)) body.append('venue', str(venue))
+  if (str(service)) body.append('service', str(service))
+  if (str(category)) body.append('category', str(category))
+  const { data } = await api.post('api/catalog/resources/bulk-import/', body, tenantOpts(tenantSlug))
+  const raw = unwrap(data) || {}
+  const summary = raw.summary && typeof raw.summary === 'object' ? raw.summary : {}
+  const usage = raw.usage && typeof raw.usage === 'object' ? raw.usage : {}
+  const resources = raw.resources && typeof raw.resources === 'object' ? raw.resources : {}
+  const n = (v) => Number(v) || 0
+  return {
+    dryRun: Boolean(raw.dry_run),
+    resourcesCreated: n(summary.resources_created ?? resources.summary?.created),
+    resourcesUpdated: n(summary.resources_updated ?? resources.summary?.updated),
+    resourcesFailed: n(summary.resources_failed ?? resources.summary?.failed),
+    usageCreated: n(summary.usage_created ?? usage.created_count),
+    usageSkipped: n(summary.usage_skipped ?? usage.skipped_count),
+    usageFailed: n(summary.usage_failed ?? usage.failed_count),
+    invoicesAffected: n(
+      summary.invoices_affected ??
+        (Array.isArray(usage.invoices_affected) ? usage.invoices_affected.length : 0),
+    ),
+    raw,
+  }
+}
+
+export const resourceInvoicePk = (row = {}) => {
+  const id = row.id ?? row.invoice_id ?? row.invoice
+  if (id && typeof id === 'object') return str(id.id ?? id.invoice_id ?? '')
+  return str(id ?? '')
+}
+
+/** GET /api/billing/resource-invoices/{id}/ */
+export const fetchResourceInvoice = async (tenantSlug, invoiceId) => {
+  const id = str(invoiceId)
+  if (!id) throw new Error('Invoice id is required.')
+  const { data } = await api.get(`api/billing/resource-invoices/${id}/`, tenantOpts(tenantSlug))
+  return normalizeResourceInvoice(unwrap(data))
+}
+
+/** POST /api/billing/resource-invoices/{id}/send-whatsapp/ (multipart phone + PDF) */
+export const sendResourceInvoiceWhatsApp = async (tenantSlug, invoiceId, { phone, file }) => {
+  const id = str(invoiceId)
+  if (!id) throw new Error('Invoice id is required.')
+  if (!file) throw new Error('A PDF file is required to send on WhatsApp.')
+  const body = new FormData()
+  body.append('phone', str(phone))
+  body.append('file', file, file.name || 'invoice.pdf')
+  const { data } = await api.post(
+    `api/billing/resource-invoices/${id}/send-whatsapp/`,
+    body,
+    tenantOpts(tenantSlug),
+  )
+  return unwrap(data) || {}
+}
 
 export const normalizeResourceInvoice = (row = {}) => {
   const items = Array.isArray(row.items) ? row.items : []
@@ -546,6 +660,7 @@ export const normalizeResourceInvoice = (row = {}) => {
     patientName: str(row.patient_name),
     patientAddress: str(row.patient_address || row.billing_address),
     patientEmail: str(row.patient_email || row.email),
+    patientPhone: str(row.patient_phone || row.patient_phone_number || row.phone),
     patientState: str(row.patient_state || row.state),
     issueDate: str(row.issue_date),
     dueDate: str(row.due_date),

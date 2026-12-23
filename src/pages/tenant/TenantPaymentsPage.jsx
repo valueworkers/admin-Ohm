@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { FaWhatsapp } from 'react-icons/fa'
 import {
   FiCheckCircle,
   FiChevronDown,
@@ -19,13 +20,16 @@ import {
   createInvoicePayment,
   createUnmappedBillingPayment,
   deleteBillingPayment,
+  fetchBillingInvoice,
   fetchBillingInvoices,
   fetchBillingInvoicesSummary,
+  sendBillingInvoiceWhatsApp,
   fetchBillingPayments,
   fetchBillingPaymentsSummary,
   patchBillingPayment,
   paymentStatusOfInvoice,
 } from '../../api/tenantBilling'
+import SendWhatsAppInvoiceModal from '../../components/SendWhatsAppInvoiceModal'
 import ColumnChooser from '../../components/ui/ColumnChooser'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import DraggableTh from '../../components/ui/DraggableTh'
@@ -41,7 +45,9 @@ import {
   shortDate,
   useBillingRefs,
 } from '../../features/billing/TenantBillingShared'
+import { readDocumentSeller } from '../../features/billing/documentSeller'
 import { useAccess } from '../../hooks/useAccess'
+import { billingInvoicePdfDoc, buildInvoicePdf, isVoidInvoiceStatus, pickPhone } from '../../utils/invoicePdfLib'
 import { useColumnOrder } from '../../hooks/useColumnOrder'
 import { useColumnVisibility } from '../../hooks/useColumnVisibility'
 import { apiErrorMessage } from '../../utils/errors'
@@ -187,6 +193,7 @@ const TenantPaymentsPage = () => {
   const [pageSize, setPageSize] = useState(10)
   const [listCount, setListCount] = useState(0)
   const [status, setStatus] = useState({ type: '', message: '' })
+  const [whatsappTarget, setWhatsappTarget] = useState(null)
   const [expandedId, setExpandedId] = useState(null)
 
   const [payModal, setPayModal] = useState(null) // 'update' | 'add' | 'edit'
@@ -873,6 +880,38 @@ const TenantPaymentsPage = () => {
     }
   }
 
+  const openInvoiceWhatsApp = (inv) => {
+    const id = String(inv?.id || '').trim()
+    if (!tenantSlug || !id) return
+    if (isVoidInvoiceStatus(inv.status)) {
+      setStatus({ type: 'error', message: 'This invoice is voided and cannot be sent on WhatsApp.' })
+      return
+    }
+    const seller = readDocumentSeller({
+      isSuperAdmin: access.isSuperAdmin,
+      tenantId: access.tenant?.id,
+      tenant: access.tenant,
+    })
+    setWhatsappTarget({
+      id,
+      label: inv.number || inv.invoice_number || `Invoice #${id}`,
+      phone: pickPhone(inv.patient_phone, inv.phone),
+      patientId: inv.patient_id || inv.patient || '',
+      prepare: async () => {
+        const detail = await fetchBillingInvoice(tenantSlug, id)
+        if (isVoidInvoiceStatus(detail.status)) {
+          throw new Error('This invoice is voided and cannot be sent on WhatsApp.')
+        }
+        const { file } = await buildInvoicePdf(billingInvoicePdfDoc(detail, seller))
+        return {
+          file,
+          phone: pickPhone(detail.patient_phone, detail.phone, inv.patient_phone, inv.phone),
+          patientId: detail.patient_id || detail.patient || inv.patient_id || '',
+        }
+      },
+    })
+  }
+
   const exportPdf = () => {
     const w = window.open('', '_blank', 'noopener,noreferrer,width=1024,height=768')
     if (!w) {
@@ -1469,17 +1508,31 @@ const TenantPaymentsPage = () => {
                                             </div>
                                           </td>
                                           <td className="px-2 py-1 whitespace-nowrap">
-                                            {canWrite ? (
+                                            <div className="inline-flex items-center gap-1">
+                                              {canWrite ? (
+                                                <button
+                                                  type="button"
+                                                  className="rounded-md bg-sky-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-sky-700"
+                                                  onClick={() => openUpdatePayment(inv)}
+                                                >
+                                                  Update Payment
+                                                </button>
+                                              ) : null}
                                               <button
                                                 type="button"
-                                                className="rounded-md bg-sky-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-sky-700"
-                                                onClick={() => openUpdatePayment(inv)}
+                                                className={btnGhost}
+                                                disabled={!inv.id || isVoidInvoiceStatus(inv.status)}
+                                                aria-label={`Send ${inv.number || inv.invoice_number || 'invoice'} on WhatsApp`}
+                                                title={
+                                                  isVoidInvoiceStatus(inv.status)
+                                                    ? 'Voided invoices cannot be sent on WhatsApp'
+                                                    : 'Send invoice on WhatsApp'
+                                                }
+                                                onClick={() => openInvoiceWhatsApp(inv)}
                                               >
-                                                Update Payment
+                                                <FaWhatsapp className="h-4 w-4 text-emerald-600" aria-hidden />
                                               </button>
-                                            ) : (
-                                              '—'
-                                            )}
+                                            </div>
                                           </td>
                                         </tr>
                                       )
@@ -2001,6 +2054,27 @@ const TenantPaymentsPage = () => {
         loading={deleting}
         onConfirm={handleDelete}
         onClose={() => setDeleteTarget(null)}
+      />
+
+      <SendWhatsAppInvoiceModal
+        open={Boolean(whatsappTarget)}
+        tenantSlug={tenantSlug}
+        invoiceLabel={whatsappTarget?.label}
+        initialPhone={whatsappTarget?.phone || ''}
+        patientId={whatsappTarget?.patientId || ''}
+        prepare={whatsappTarget?.prepare}
+        send={({ phone, file }) =>
+          sendBillingInvoiceWhatsApp(tenantSlug, whatsappTarget.id, { phone, file })
+        }
+        onClose={() => setWhatsappTarget(null)}
+        onSent={(result, phone) => {
+          const number = result?.invoice_number || whatsappTarget?.label || 'Invoice'
+          setWhatsappTarget(null)
+          setStatus({
+            type: 'success',
+            message: `${number} sent on WhatsApp to ${result?.phone || phone}.`,
+          })
+        }}
       />
     </div>
   )

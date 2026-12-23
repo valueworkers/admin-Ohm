@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FaWhatsapp } from 'react-icons/fa'
 import { FiDownload, FiFileText, FiRefreshCw, FiSearch } from 'react-icons/fi'
 import {
   fetchBillingInvoice,
   fetchBillingInvoices,
   paymentStatusOfInvoice,
+  sendBillingInvoiceWhatsApp,
 } from '../../api/tenantBilling'
+import SendWhatsAppInvoiceModal from '../../components/SendWhatsAppInvoiceModal'
+import { readDocumentSeller } from '../../features/billing/documentSeller'
+import { billingInvoicePdfDoc, buildInvoicePdf, isVoidInvoiceStatus, pickPhone } from '../../utils/invoicePdfLib'
 import ColumnChooser from '../../components/ui/ColumnChooser'
 import DraggableTh from '../../components/ui/DraggableTh'
 import HeaderFilter, { useHeaderFilterOutsideClose } from '../../components/ui/HeaderFilter'
@@ -123,6 +128,7 @@ const TenantInvoicesPage = () => {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState({ type: '', message: '' })
   const [pdfBusyId, setPdfBusyId] = useState('')
+  const [whatsappTarget, setWhatsappTarget] = useState(null)
 
   const colIds = INVOICE_COLUMNS.map((c) => c.id)
   const defaultVisible = INVOICE_COLUMNS.filter((c) => c.defaultOn).map((c) => c.id)
@@ -384,6 +390,38 @@ const TenantInvoicesPage = () => {
     } finally {
       setPdfBusyId('')
     }
+  }
+
+  const openInvoiceWhatsApp = (row) => {
+    const id = String(row?.id || '').trim()
+    if (!tenantSlug || !id) return
+    if (isVoidInvoiceStatus(row.status)) {
+      setStatus({ type: 'error', message: 'This invoice is voided and cannot be sent on WhatsApp.' })
+      return
+    }
+    const seller = readDocumentSeller({
+      isSuperAdmin: access.isSuperAdmin,
+      tenantId: access.tenant?.id,
+      tenant: access.tenant,
+    })
+    setWhatsappTarget({
+      id,
+      label: row.number || row.invoice_number || `Invoice #${id}`,
+      phone: pickPhone(row.patient_phone, row.phone),
+      patientId: row.patient_id || row.patient || '',
+      prepare: async () => {
+        const detail = await fetchBillingInvoice(tenantSlug, id)
+        if (isVoidInvoiceStatus(detail.status)) {
+          throw new Error('This invoice is voided and cannot be sent on WhatsApp.')
+        }
+        const { file } = await buildInvoicePdf(billingInvoicePdfDoc(detail, seller))
+        return {
+          file,
+          phone: pickPhone(detail.patient_phone, detail.phone, row.patient_phone, row.phone),
+          patientId: detail.patient_id || detail.patient || row.patient_id || '',
+        }
+      },
+    })
   }
 
   const exportPdf = () => {
@@ -736,14 +774,30 @@ const TenantInvoicesPage = () => {
                       if (col.id === 'number') {
                         return (
                           <td key={col.id} className="px-2 py-1.5 whitespace-nowrap">
-                            <button
-                              type="button"
-                              className="font-semibold text-sky-700 hover:underline disabled:opacity-50"
-                              disabled={pdfBusyId === row.id}
-                              onClick={() => openInvoicePdf(row)}
-                            >
-                              {row.number || '—'}
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                className="font-semibold text-sky-700 hover:underline disabled:opacity-50"
+                                disabled={pdfBusyId === row.id}
+                                onClick={() => openInvoicePdf(row)}
+                              >
+                                {row.number || '—'}
+                              </button>
+                              <button
+                                type="button"
+                                className={btnGhost}
+                                disabled={!row.id || isVoidInvoiceStatus(row.status)}
+                                aria-label={`Send ${row.number || 'invoice'} on WhatsApp`}
+                                title={
+                                  isVoidInvoiceStatus(row.status)
+                                    ? 'Voided invoices cannot be sent on WhatsApp'
+                                    : 'Send invoice on WhatsApp'
+                                }
+                                onClick={() => openInvoiceWhatsApp(row)}
+                              >
+                                <FaWhatsapp className="h-4 w-4 text-emerald-600" aria-hidden />
+                              </button>
+                            </div>
                           </td>
                         )
                       }
@@ -810,6 +864,27 @@ const TenantInvoicesPage = () => {
           </div>
         </div>
       ) : null}
+
+      <SendWhatsAppInvoiceModal
+        open={Boolean(whatsappTarget)}
+        tenantSlug={tenantSlug}
+        invoiceLabel={whatsappTarget?.label}
+        initialPhone={whatsappTarget?.phone || ''}
+        patientId={whatsappTarget?.patientId || ''}
+        prepare={whatsappTarget?.prepare}
+        send={({ phone, file }) =>
+          sendBillingInvoiceWhatsApp(tenantSlug, whatsappTarget.id, { phone, file })
+        }
+        onClose={() => setWhatsappTarget(null)}
+        onSent={(result, phone) => {
+          const number = result?.invoice_number || whatsappTarget?.label || 'Invoice'
+          setWhatsappTarget(null)
+          setStatus({
+            type: 'success',
+            message: `${number} sent on WhatsApp to ${result?.phone || phone}.`,
+          })
+        }}
+      />
     </div>
   )
 }

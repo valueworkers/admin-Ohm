@@ -270,6 +270,9 @@ const normalizeInvoiceItem = (it = {}, i = 0) => ({
   unit_price: it.unit_price ?? '0',
   discount_percent: it.discount_percent ?? '0',
   gst_rate: it.gst_rate ?? '18',
+  taxable_amount: it.taxable_amount ?? it.taxable ?? '',
+  amount: it.amount ?? it.total ?? it.line_total ?? '',
+  date: it.date || it.service_date || '',
 })
 
 const bookingAddressText = (address) => {
@@ -656,6 +659,21 @@ const invoiceAction = async (tenantSlug, invoiceId, action, body = {}) => {
 export const issueBillingInvoice = (slug, id) => invoiceAction(slug, id, 'issue')
 export const voidBillingInvoice = (slug, id) => invoiceAction(slug, id, 'void')
 export const recalculateBillingInvoice = (slug, id) => invoiceAction(slug, id, 'recalculate')
+/** POST /api/billing/invoices/{id}/send-whatsapp/ (multipart phone + PDF) */
+export const sendBillingInvoiceWhatsApp = async (tenantSlug, invoiceId, { phone, file }) => {
+  const id = requireId(invoiceId, 'Invoice')
+  if (!file) throw new Error('A PDF file is required to send on WhatsApp.')
+  const body = new FormData()
+  body.append('phone', String(phone || '').trim())
+  body.append('file', file, file.name || 'invoice.pdf')
+  const { data } = await api.post(
+    `api/billing/invoices/${id}/send-whatsapp/`,
+    body,
+    tenantOpts(tenantSlug),
+  )
+  return unwrap(data) || {}
+}
+
 export const sendBillingInvoiceEmail = (slug, id, recipients) =>
   invoiceAction(slug, id, 'send_email', { recipients: parseEmails(recipients) })
 export const recordBillingInvoicePayment = (slug, id, { amount, method, reference }) =>

@@ -13,17 +13,22 @@ import {
 import {
   createPatientResource,
   deletePatientResource,
+  downloadResourceBulkImportTemplate,
   fetchCareCatalogResources,
   fetchPatientResources,
+  fetchResourceInvoice,
   fetchResourceInvoiceMonthEnd,
   gstSplitFromUi,
+  importResourceBulkExcel,
   issueResourceInvoiceMonthEnd,
   resourceInvoicePk,
   resolveBillingResourcePks,
-  sendPatientResourceWhatsApp,
+  sendResourceInvoiceWhatsApp,
   voidResourceInvoice,
 } from '../../api/careResourcesApi'
+import { fetchServicesDropdown, fetchVenuesDropdown } from '../../api/catalog'
 import { fetchPatients } from '../../api/patients'
+import SendWhatsAppInvoiceModal from '../../components/SendWhatsAppInvoiceModal'
 import { getProduct, listProducts } from '../../api/products'
 import InvoiceDocumentPreview from '../../components/InvoiceDocumentPreview'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
@@ -36,13 +41,15 @@ import { loadSettingsForMode } from '../../features/settings/store'
 import { useAccess } from '../../hooks/useAccess'
 import { useColumnOrder } from '../../hooks/useColumnOrder'
 import { useColumnVisibility } from '../../hooks/useColumnVisibility'
-import { apiErrorMessage } from '../../utils/errors'
+import { apiErrorMessage, friendlyError } from '../../utils/errors'
 import { downloadExcelTable } from '../../utils/exportExcel'
 import {
-  downloadResourceMappingTemplate,
-  parseResourceMappingExcel,
-  RESOURCE_MAPPING_TEMPLATE_HEADERS,
-} from '../../utils/resourceMappingExcel'
+  buildInvoicePdf,
+  isVoidInvoiceStatus,
+  mappingPdfDoc,
+  pickPhone,
+  resourceInvoicePdfDoc,
+} from '../../utils/invoicePdfLib'
 import { openResourceInvoicePrint } from '../../utils/resourceInvoicePrint'
 import { resolveCatalogTenantSlug } from '../../utils/tenantHeader'
 import {
@@ -127,10 +134,13 @@ const invoiceStatusChip = (status) => {
   return 'bg-amber-50 text-amber-900'
 }
 
-const isWhatsAppPending = (err) => {
-  const code = err?.response?.status
-  return code === 404 || code === 405 || code === 501
-}
+const IMPORT_MAX_BYTES = 10 * 1024 * 1024
+const IMPORT_SHEETS = [
+  'Invoicable consumable master',
+  'Inventory',
+  'Customer Master',
+  'Invoice Raw Data',
+]
 
 const dailyCellText = (row, colId) => {
   if (colId === 'patient') return row.patientName || row.patient || ''
@@ -293,11 +303,19 @@ const ResourceBookingPage = () => {
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
   const [selectedDailyId, setSelectedDailyId] = useState('')
-  const [whatsappBusy, setWhatsappBusy] = useState(false)
+  const [whatsappOpen, setWhatsappOpen] = useState(false)
+  const [whatsappTarget, setWhatsappTarget] = useState(null)
+  const dailyPdfRef = useRef(null)
   const [importOpen, setImportOpen] = useState(false)
   const [importFile, setImportFile] = useState(null)
   const [importBusy, setImportBusy] = useState(false)
   const [importErrors, setImportErrors] = useState([])
+  const [templateBusy, setTemplateBusy] = useState(false)
+  const [importVenue, setImportVenue] = useState('')
+  const [importService, setImportService] = useState('')
+  const [importCategory, setImportCategory] = useState('')
+  const [importVenues, setImportVenues] = useState([])
+  const [importServices, setImportServices] = useState([])
   const importFileRef = useRef(null)
 
   const [mapOpen, setMapOpen] = useState(false)
@@ -382,31 +400,35 @@ const ResourceBookingPage = () => {
     loadPatients()
   }, [loadPatients])
 
-  const loadDaily = useCallback(async () => {
-    if (!tenantSlug) {
-      setDailyRows([])
-      setDailyError('Select a tenant first.')
-      return
-    }
-    setDailyLoading(true)
-    setDailyError('')
-    setSelectedDailyId('')
-    setStatus(null)
-    try {
-      const data = await fetchPatientResources(tenantSlug, {
-        date: dateFilter,
-        page: 1,
-        pageSize: 50,
-        ordering: '-date',
-      })
-      setDailyRows(data.results)
-    } catch (err) {
-      setDailyRows([])
-      setDailyError(apiErrorMessage(err, 'Could not load mappings.'))
-    } finally {
-      setDailyLoading(false)
-    }
-  }, [tenantSlug, dateFilter])
+  const loadDaily = useCallback(
+    async ({ keepStatus = false } = {}) => {
+      if (!tenantSlug) {
+        setDailyRows([])
+        setDailyError('Select a tenant first.')
+        return
+      }
+      setDailyLoading(true)
+      setDailyError('')
+      setSelectedDailyId('')
+      dailyPdfRef.current = null
+      if (!keepStatus) setStatus(null)
+      try {
+        const data = await fetchPatientResources(tenantSlug, {
+          date: dateFilter,
+          page: 1,
+          pageSize: 100,
+          ordering: '-date',
+        })
+        setDailyRows(data.results)
+      } catch (err) {
+        setDailyRows([])
+        setDailyError(apiErrorMessage(err, 'Could not load mappings.'))
+      } finally {
+        setDailyLoading(false)
+      }
+    },
+    [tenantSlug, dateFilter],
+  )
 
   useEffect(() => {
     if (subTab === 'daily') loadDaily()
@@ -654,71 +676,218 @@ const ResourceBookingPage = () => {
     win.document.close()
   }
 
+  const pdfSeller = useMemo(
+    () => ({
+      sellerName: seller.name,
+      sellerAddress: seller.address,
+      sellerEmail: seller.email,
+      sellerPhone: seller.phone,
+      sellerGstin: seller.gstin,
+      logoUrl: seller.logoUrl || DEFAULT_PDF_LOGO,
+    }),
+    [seller],
+  )
+
+  const patientPhoneOf = (patientId) =>
+    patients.find((p) => String(p.id) === String(patientId))?.phone || ''
+
+  const prepareDailyPdf = useCallback(
+    (row) => {
+      if (!row) return Promise.reject(new Error('Select a mapping first.'))
+      const cached = dailyPdfRef.current
+      if (cached && cached.mappingId === String(row.id)) return cached.promise
+      const knownPhone = (patientId) =>
+        patients.find((p) => String(p.id) === String(patientId))?.phone || ''
+      const promise = (async () => {
+        const invoiceId = String(row.invoice || '').trim()
+        if (invoiceId) {
+          const loaded = await fetchResourceInvoice(tenantSlug, invoiceId)
+          const source = (loaded.items || []).length
+            ? loaded
+            : {
+                ...loaded,
+                items: [
+                  {
+                    date: row.date,
+                    resourceName: row.resourceName,
+                    variantLabel: row.resourceVariantLabel || row.specification,
+                    hsn: row.hsnSac,
+                    qty: row.quantity,
+                    uom: row.uom,
+                    unitPrice: row.unitPrice,
+                    gstRate: row.gstRate,
+                    taxable: row.taxable,
+                    amount: row.amount,
+                  },
+                ],
+              }
+          const { file } = await buildInvoicePdf(resourceInvoicePdfDoc(source, pdfSeller))
+          return {
+            file,
+            invoice: loaded,
+            phone: pickPhone(row.patientPhone, loaded.patientPhone, knownPhone(loaded.patient || row.patient)),
+            patientId: loaded.patient || row.patient,
+          }
+        }
+        const { file } = await buildInvoicePdf(mappingPdfDoc(row, pdfSeller))
+        return {
+          file,
+          invoice: null,
+          phone: pickPhone(row.patientPhone, knownPhone(row.patient)),
+          patientId: row.patient,
+        }
+      })()
+      dailyPdfRef.current = { mappingId: String(row.id), promise }
+      promise.catch(() => {
+        if (dailyPdfRef.current?.promise === promise) dailyPdfRef.current = null
+      })
+      return promise
+    },
+    [tenantSlug, pdfSeller, patients],
+  )
+
+  useEffect(() => {
+    if (!selectedDailyId) {
+      dailyPdfRef.current = null
+      return
+    }
+    const row = dailyRows.find((r) => String(r.id) === String(selectedDailyId))
+    if (row) prepareDailyPdf(row).catch(() => {})
+  }, [selectedDailyId, dailyRows, prepareDailyPdf])
+
   const openImport = () => {
     setImportFile(null)
     setImportErrors([])
+    setImportVenue('')
+    setImportService('')
+    setImportCategory('')
     setImportOpen(true)
+    if (importFileRef.current) importFileRef.current.value = ''
+    if (!tenantSlug) return
+    fetchVenuesDropdown(tenantSlug)
+      .then(setImportVenues)
+      .catch(() => setImportVenues([]))
+    fetchServicesDropdown(tenantSlug)
+      .then(setImportServices)
+      .catch(() => setImportServices([]))
   }
 
   const onImportFile = (file) => {
-    if (!file) return
-    const name = String(file.name || '').toLowerCase()
-    if (!name.endsWith('.xlsx') && !name.endsWith('.xls')) {
+    if (!file) {
       setImportFile(null)
-      setImportErrors(['Choose an .xlsx or .xls file.'])
+      return
+    }
+    const name = String(file.name || '').toLowerCase()
+    if (!/\.(xlsx|xls|xlsm)$/.test(name)) {
+      setImportFile(null)
+      setImportErrors(['Choose an Excel file (.xlsx, .xls, or .xlsm).'])
+      if (importFileRef.current) importFileRef.current.value = ''
+      return
+    }
+    if (file.size > IMPORT_MAX_BYTES) {
+      setImportFile(null)
+      setImportErrors(['The Excel file must be 10 MB or smaller.'])
+      if (importFileRef.current) importFileRef.current.value = ''
       return
     }
     setImportFile(file)
     setImportErrors([])
   }
 
+  const downloadImportTemplate = async () => {
+    if (!tenantSlug || templateBusy) return
+    setTemplateBusy(true)
+    setImportErrors([])
+    try {
+      await downloadResourceBulkImportTemplate(tenantSlug)
+    } catch (err) {
+      setImportErrors([friendlyError(err, 'Could not download the Excel template.')])
+    } finally {
+      setTemplateBusy(false)
+    }
+  }
+
   const runImport = async () => {
     if (!importFile || importBusy) return
+    if (!tenantSlug) {
+      setImportErrors(['Select a tenant first.'])
+      return
+    }
     setImportBusy(true)
     setImportErrors([])
     try {
-      const { rows, errors } = await parseResourceMappingExcel(importFile)
-      if (errors.length) {
-        setImportErrors(errors)
-        return
-      }
-      // Import POST is not available yet — do not guess an endpoint.
-      setImportOpen(false)
-      setStatus({
-        type: 'info',
-        message: `Import API is still in progress. ${rows.length} valid row${
-          rows.length === 1 ? '' : 's'
-        } parsed from the file and kept ready.`,
+      const result = await importResourceBulkExcel(tenantSlug, importFile, {
+        venue: importVenue,
+        service: importService,
+        category: importCategory,
       })
+      setImportOpen(false)
+      setImportFile(null)
+      const parts = [
+        `${result.resourcesCreated} resource${result.resourcesCreated === 1 ? '' : 's'} created`,
+        `${result.resourcesUpdated} updated`,
+        `${result.usageCreated} usage row${result.usageCreated === 1 ? '' : 's'} imported`,
+      ]
+      if (result.usageSkipped) parts.push(`${result.usageSkipped} skipped`)
+      const failed = result.resourcesFailed + result.usageFailed
+      if (failed) parts.push(`${failed} failed`)
+      if (result.invoicesAffected) {
+        parts.push(
+          `${result.invoicesAffected} invoice${result.invoicesAffected === 1 ? '' : 's'} affected`,
+        )
+      }
+      setStatus({
+        type: failed ? 'warning' : 'success',
+        message: `Excel imported: ${parts.join(', ')}.`,
+      })
+      await loadDaily({ keepStatus: true })
     } catch (err) {
-      setImportErrors([err?.message || 'Could not read that Excel file.'])
+      setImportErrors([friendlyError(err, 'Could not import that Excel file.')])
     } finally {
       setImportBusy(false)
     }
   }
 
-  const sendWhatsApp = async () => {
-    if (!tenantSlug || !selectedDailyId || whatsappBusy) return
-    setWhatsappBusy(true)
+  const openDailyWhatsApp = async () => {
+    const row = dailyRows.find((r) => String(r.id) === String(selectedDailyId))
+    if (!tenantSlug || !row) return
     setStatus(null)
+    const invoiceId = String(row.invoice || '').trim()
+    if (!invoiceId) {
+      setStatus({
+        type: 'warning',
+        message: 'Issue the month-end invoice first, then send it on WhatsApp.',
+      })
+      return
+    }
+    if (isVoidInvoiceStatus(row.invoiceStatus)) {
+      setStatus({ type: 'error', message: 'This invoice is voided and cannot be sent on WhatsApp.' })
+      return
+    }
+    const prepare = () => prepareDailyPdf(row)
     try {
-      await sendPatientResourceWhatsApp(tenantSlug, selectedDailyId)
-      setStatus({ type: 'success', message: 'WhatsApp sent for the selected mapping.' })
-    } catch (err) {
-      if (isWhatsAppPending(err)) {
-        setStatus({
-          type: 'info',
-          message:
-            'WhatsApp send API is still in progress. The selected mapping is kept ready to send.',
-        })
-      } else {
-        setStatus({
-          type: 'error',
-          message: apiErrorMessage(err, 'Could not send WhatsApp.'),
-        })
+      const prepared = await prepare()
+      if (isVoidInvoiceStatus(prepared.invoice?.status)) {
+        setStatus({ type: 'error', message: 'This invoice is voided and cannot be sent on WhatsApp.' })
+        return
       }
-    } finally {
-      setWhatsappBusy(false)
+      setWhatsappTarget({
+        invoiceId,
+        label: prepared.invoice?.invoiceNumber || row.invoiceNumber || `Invoice #${invoiceId}`,
+        phone: prepared.phone || '',
+        patientId: prepared.patientId || row.patient || '',
+        prepare,
+      })
+      setWhatsappOpen(true)
+    } catch {
+      setWhatsappTarget({
+        invoiceId,
+        label: row.invoiceNumber || `Invoice #${invoiceId}`,
+        phone: pickPhone(row.patientPhone, patientPhoneOf(row.patient)),
+        patientId: row.patient || '',
+        prepare,
+      })
+      setWhatsappOpen(true)
     }
   }
 
@@ -910,6 +1079,81 @@ const ResourceBookingPage = () => {
     setPdfOpen(true)
   }
 
+  const editorWhatsAppDisabled = !invoiceId || invoiceVoided || isVoidInvoiceStatus(invoiceDoc?.status)
+
+  const openEditorWhatsApp = () => {
+    if (!tenantSlug || !invoiceDoc) return
+    const id = resourceInvoicePk(invoice || {})
+    if (!id) {
+      setStatus({
+        type: 'warning',
+        message: 'Issue the month-end invoice first, then send it on WhatsApp.',
+      })
+      return
+    }
+    if (invoiceVoided || isVoidInvoiceStatus(invoiceDoc.status)) {
+      setStatus({ type: 'error', message: 'This invoice is voided and cannot be sent on WhatsApp.' })
+      return
+    }
+    const doc = invoiceDoc
+    const patientId = String(invoice?.patient || invoicePatientId || '')
+    const prepare = async () => {
+      const loaded = await fetchResourceInvoice(tenantSlug, id)
+      if (isVoidInvoiceStatus(loaded.status)) {
+        throw new Error('This invoice is voided and cannot be sent on WhatsApp.')
+      }
+      const base = resourceInvoicePdfDoc(loaded, {
+        sellerName: doc.sellerName,
+        sellerAddress: doc.sellerAddress,
+        sellerEmail: doc.sellerEmail,
+        sellerPhone: doc.sellerPhone,
+        sellerGstin: doc.sellerGstin,
+        logoUrl: doc.logoUrl,
+      })
+      const editedLines = (doc.lines || []).map((line) => ({
+        date: line.date || doc.date,
+        item: [line.item, line.specification].filter(Boolean).join(' - '),
+        hsn: line.hsn,
+        qty: line.qty,
+        uom: line.uom,
+        rate: line.unitPrice,
+        gst: line.gstRate,
+        taxable: line.taxable,
+        amount: line.total,
+      }))
+      const { file } = await buildInvoicePdf({
+        ...base,
+        invoiceNumber: doc.number || base.invoiceNumber,
+        patient: doc.billToName || base.patient,
+        patientAddress: doc.billToAddress || base.patientAddress,
+        date: doc.date || base.date,
+        dueDate: doc.dueDate || base.dueDate,
+        reference: doc.yourRef || '',
+        status: doc.status || base.status,
+        lines: editedLines.length ? editedLines : base.lines,
+        subtotal: doc.subtotal ?? base.subtotal,
+        tax: (Number(doc.cgst) || 0) + (Number(doc.sgst) || 0) + (Number(doc.igst) || 0),
+        total: doc.total ?? base.total,
+        notes: doc.notes ?? base.notes,
+        terms: doc.terms ?? base.terms,
+      })
+      return {
+        file,
+        invoice: loaded,
+        phone: pickPhone(doc.billToPhone, loaded.patientPhone, patientPhoneOf(loaded.patient || patientId)),
+        patientId: loaded.patient || patientId,
+      }
+    }
+    setWhatsappTarget({
+      invoiceId: id,
+      label: doc.number || invoice?.invoiceNumber || `Invoice #${id}`,
+      phone: pickPhone(doc.billToPhone, invoice?.patientPhone, patientPhoneOf(patientId)),
+      patientId,
+      prepare,
+    })
+    setWhatsappOpen(true)
+  }
+
   const patchInvoiceDoc = (key, value) => {
     setInvoiceDoc((d) => (d ? { ...d, [key]: value } : d))
   }
@@ -1072,7 +1316,11 @@ const ResourceBookingPage = () => {
                 type="date"
                 className={fieldClass}
                 value={dateFilter}
-                onChange={(e) => setDateFilter(e.target.value)}
+                onChange={(e) => {
+                  setSelectedDailyId('')
+                  dailyPdfRef.current = null
+                  setDateFilter(e.target.value)
+                }}
               />
             </div>
             <button type="button" className={btnSecondary} onClick={loadDaily} disabled={dailyLoading}>
@@ -1111,14 +1359,10 @@ const ResourceBookingPage = () => {
             <button
               type="button"
               className={btnSecondary}
-              disabled={!selectedDailyId || whatsappBusy}
-              onClick={sendWhatsApp}
+              disabled={!selectedDailyId || whatsappOpen}
+              onClick={openDailyWhatsApp}
             >
-              {whatsappBusy ? (
-                <FiLoader className="h-4 w-4 animate-spin" aria-hidden />
-              ) : (
-                <FaWhatsapp className="h-4 w-4 text-emerald-600" aria-hidden />
-              )}
+              <FaWhatsapp className="h-4 w-4 text-emerald-600" aria-hidden />
               WhatsApp
             </button>
             <button type="button" className={btnPrimary} onClick={openMap}>
@@ -1634,7 +1878,7 @@ const ResourceBookingPage = () => {
           setInvoiceDoc(null)
         }}
         footer={
-          <>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button
               type="button"
               className={btnSecondary}
@@ -1645,13 +1889,27 @@ const ResourceBookingPage = () => {
             >
               Close
             </button>
+            <button
+              type="button"
+              className={btnSecondary}
+              disabled={editorWhatsAppDisabled}
+              onClick={openEditorWhatsApp}
+            >
+              <FaWhatsapp className="h-4 w-4 text-emerald-600" aria-hidden />
+              WhatsApp
+            </button>
             <button type="button" className={btnPrimary} onClick={printInvoice}>
               <FiFileText className="h-4 w-4" aria-hidden />
               Print
             </button>
-          </>
+          </div>
         }
       >
+        {status ? (
+          <div className="mb-3">
+            <StatusBanner type={status.type} message={status.message} />
+          </div>
+        ) : null}
         {invoiceDoc ? (
           <div className="grid max-h-[75vh] gap-4 lg:grid-cols-2">
             <div className="inventory-invoice-print min-h-0 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2">
@@ -1689,6 +1947,8 @@ const ResourceBookingPage = () => {
                 electronicSignature
                 patientPayActions
                 onRecordPayment={recordInvoicePayment}
+                onWhatsApp={openEditorWhatsApp}
+                whatsAppDisabled={editorWhatsAppDisabled}
               />
             </div>
 
@@ -1857,11 +2117,11 @@ const ResourceBookingPage = () => {
 
       <Modal
         open={importOpen}
-        title="Import Excel"
+        title="Import from Excel"
         wide
         onClose={() => !importBusy && setImportOpen(false)}
         footer={
-          <>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button
               type="button"
               className={btnSecondary}
@@ -1873,54 +2133,51 @@ const ResourceBookingPage = () => {
             <button
               type="button"
               className={btnPrimary}
-              disabled={!importFile || importBusy}
+              disabled={!importFile || importBusy || !tenantSlug}
               onClick={runImport}
             >
               {importBusy ? <FiLoader className="h-4 w-4 animate-spin" aria-hidden /> : null}
-              {importBusy ? 'Checking…' : 'Import'}
+              {importBusy ? 'Importing…' : 'Import'}
             </button>
-          </>
+          </div>
         }
       >
         <div className="space-y-4">
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-            Import API is in progress. You can download the template and validate a file now; rows
-            are not posted until the CARE import endpoint is ready.
-          </div>
           <div>
-            <p className="text-sm font-semibold text-stone-800">Required columns</p>
+            <p className="text-sm font-semibold text-stone-800">Workbook sheets</p>
             <p className="mt-1 text-xs text-stone-500">
-              Resource ID and Variant ID must be integer CARE catalog PKs — never Wix UUIDs.
+              Invoice Raw Data is imported into monthly patient resource invoices. Resource and
+              variant IDs must be integer catalog IDs.
             </p>
             <ul className="mt-2 list-disc space-y-0.5 pl-5 text-xs text-stone-600">
-              {RESOURCE_MAPPING_TEMPLATE_HEADERS.map((h) => (
-                <li key={h}>{h}</li>
+              {IMPORT_SHEETS.map((sheet) => (
+                <li key={sheet}>{sheet}</li>
               ))}
             </ul>
           </div>
           <button
             type="button"
             className={btnSecondary}
-            onClick={() => {
-              try {
-                downloadResourceMappingTemplate()
-              } catch (err) {
-                setImportErrors([err?.message || 'Could not download the template.'])
-              }
-            }}
+            disabled={templateBusy || importBusy || !tenantSlug}
+            onClick={downloadImportTemplate}
           >
-            <FiDownload className="h-4 w-4" aria-hidden />
-            Download Excel template
+            {templateBusy ? (
+              <FiLoader className="h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <FiDownload className="h-4 w-4" aria-hidden />
+            )}
+            {templateBusy ? 'Downloading…' : 'Download Excel template'}
           </button>
           <div>
             <label className={labelClass} htmlFor="rb-import-file">
-              Excel file (.xlsx / .xls)
+              Excel file (.xlsx, .xls, or .xlsm, max 10 MB)
             </label>
             <input
               ref={importFileRef}
               id="rb-import-file"
               type="file"
-              accept=".xlsx,.xls"
+              accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,application/vnd.ms-excel.sheet.macroEnabled.12"
+              disabled={importBusy}
               className="block w-full text-sm text-stone-600 file:mr-2 file:rounded-lg file:border-0 file:bg-brand-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-brand-800"
               onChange={(e) => onImportFile(e.target.files?.[0])}
             />
@@ -1930,8 +2187,61 @@ const ResourceBookingPage = () => {
               <p className="mt-1 text-xs text-stone-500">Import stays disabled until a file is chosen.</p>
             )}
           </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className={labelClass} htmlFor="rb-import-venue">
+                Venue (optional)
+              </label>
+              <select
+                id="rb-import-venue"
+                className={fieldClass}
+                value={importVenue}
+                disabled={importBusy}
+                onChange={(e) => setImportVenue(e.target.value)}
+              >
+                <option value="">None</option>
+                {importVenues.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name || v.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="rb-import-service">
+                Service (optional)
+              </label>
+              <select
+                id="rb-import-service"
+                className={fieldClass}
+                value={importService}
+                disabled={importBusy}
+                onChange={(e) => setImportService(e.target.value)}
+              >
+                <option value="">None</option>
+                {importServices.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name || s.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={labelClass} htmlFor="rb-import-category">
+                Category (optional)
+              </label>
+              <input
+                id="rb-import-category"
+                className={fieldClass}
+                value={importCategory}
+                disabled={importBusy}
+                onChange={(e) => setImportCategory(e.target.value)}
+                placeholder="Default for new resources"
+              />
+            </div>
+          </div>
           {importErrors.length ? (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
               {importErrors.map((msg) => (
                 <p key={msg}>{msg}</p>
               ))}
@@ -1939,6 +2249,27 @@ const ResourceBookingPage = () => {
           ) : null}
         </div>
       </Modal>
+
+      <SendWhatsAppInvoiceModal
+        open={whatsappOpen && Boolean(whatsappTarget)}
+        tenantSlug={tenantSlug}
+        invoiceLabel={whatsappTarget?.label}
+        initialPhone={whatsappTarget?.phone || ''}
+        patientId={whatsappTarget?.patientId || ''}
+        prepare={whatsappTarget?.prepare}
+        send={({ phone, file }) =>
+          sendResourceInvoiceWhatsApp(tenantSlug, whatsappTarget.invoiceId, { phone, file })
+        }
+        onClose={() => setWhatsappOpen(false)}
+        onSent={(result, phone) => {
+          setWhatsappOpen(false)
+          const number = result?.invoice_number || whatsappTarget?.label || 'Invoice'
+          setStatus({
+            type: 'success',
+            message: `${number} sent on WhatsApp to ${result?.phone || phone}.`,
+          })
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

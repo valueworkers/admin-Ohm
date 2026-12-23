@@ -75,6 +75,8 @@ const InvoiceDocumentPreview = ({
   patientPayActions = false,
   onRecordPayment,
   payBusy = false,
+  onWhatsApp,
+  whatsAppDisabled = false,
 }) => {
   const msmeOn = showMsmeBadge != null ? Boolean(showMsmeBadge) : showComplianceBadges
   const dunsOn = showDunsBadge != null ? Boolean(showDunsBadge) : showComplianceBadges
@@ -433,7 +435,18 @@ const InvoiceDocumentPreview = ({
           </p>
           {patientPayActions ? (
             <div className="mt-2 flex flex-wrap gap-2">
-              {waHref ? (
+              {onWhatsApp ? (
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  disabled={whatsAppDisabled}
+                  title={whatsAppDisabled ? 'Issue the invoice before sending it on WhatsApp' : undefined}
+                  onClick={onWhatsApp}
+                >
+                  <FiMessageCircle className="h-4 w-4" aria-hidden />
+                  WhatsApp
+                </button>
+              ) : waHref ? (
                 <a
                   href={waHref}
                   target="_blank"
@@ -469,7 +482,7 @@ const InvoiceDocumentPreview = ({
                 <FiCreditCard className="h-4 w-4" aria-hidden />
                 {payBusy ? 'Recording…' : 'Record payment'}
               </button>
-              {!waPhone && !billToEmail ? (
+              {!onWhatsApp && !waPhone && !billToEmail ? (
                 <p className="w-full text-[10px] text-stone-500">
                   Add patient phone or email in the editor to enable WhatsApp / Email.
                 </p>
